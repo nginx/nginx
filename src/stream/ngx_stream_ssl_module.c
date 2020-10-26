@@ -800,7 +800,6 @@ ngx_stream_ssl_static_variable(ngx_stream_session_t *s,
 {
     ngx_ssl_variable_handler_pt  handler = (ngx_ssl_variable_handler_pt) data;
 
-    size_t     len;
     ngx_str_t  str;
 
     if (s->connection->ssl) {
@@ -808,10 +807,7 @@ ngx_stream_ssl_static_variable(ngx_stream_session_t *s,
         (void) handler(s->connection, NULL, &str);
 
         v->data = str.data;
-
-        for (len = 0; v->data[len]; len++) { /* void */ }
-
-        v->len = len;
+        v->len = str.len;
         v->valid = 1;
         v->no_cacheable = 0;
         v->not_found = 0;

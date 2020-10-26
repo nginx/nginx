@@ -5638,6 +5638,7 @@ ngx_int_t
 ngx_ssl_get_protocol(ngx_connection_t *c, ngx_pool_t *pool, ngx_str_t *s)
 {
     s->data = (u_char *) SSL_get_version(c->ssl->connection);
+    s->len = ngx_strlen(s->data);
     return NGX_OK;
 }
 
@@ -5646,6 +5647,7 @@ ngx_int_t
 ngx_ssl_get_cipher_name(ngx_connection_t *c, ngx_pool_t *pool, ngx_str_t *s)
 {
     s->data = (u_char *) SSL_get_cipher_name(c->ssl->connection);
+    s->len = ngx_strlen(s->data);
     return NGX_OK;
 }
 
