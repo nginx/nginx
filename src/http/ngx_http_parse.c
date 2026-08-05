@@ -2021,8 +2021,15 @@ static ngx_table_elt_t *
 ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
     ngx_table_elt_t *headers, ngx_str_t *name, ngx_str_t *value, u_char sep)
 {
-    u_char           *start, *last, *end, ch;
+    u_char           *start, *last, *end, ch, ht;
     ngx_table_elt_t  *h;
+
+    /*
+     * elements of a comma-separated list may be surrounded by SP and HTAB,
+     * while in cookies only SP is skipped, and not before the first pair
+     */
+
+    ht = (sep == ',') ? '\t' : ' ';
 
     for (h = headers; h; h = h->next) {
 
@@ -2036,13 +2043,22 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
         start = h->value.data;
         end = h->value.data + h->value.len;
 
+        if (sep == ',') {
+            while (start < end && (*start == ' ' || *start == '\t')) {
+                start++;
+            }
+        }
+
         while (start < end) {
 
             if (ngx_strncasecmp(start, name->data, name->len) != 0) {
                 goto skip;
             }
 
-            for (start += name->len; start < end && *start == ' '; start++) {
+            for (start += name->len;
+                 start < end && (*start == ' ' || *start == ht);
+                 start++)
+            {
                 /* void */
             }
 
@@ -2081,7 +2097,9 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
                 }
             }
 
-            while (start < end && *start == ' ') { start++; }
+            while (start < end && (*start == ' ' || *start == ht)) {
+                start++;
+            }
         }
     }
 
