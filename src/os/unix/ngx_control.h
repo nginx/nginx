@@ -19,6 +19,7 @@ void ngx_control_close_sockets(void);
 char *ngx_control_handoff(void);
 void ngx_control_reown(void);
 ngx_int_t ngx_control_handle_events(void);
+void ngx_control_child_exited(ngx_pid_t, int);
 
 
 extern ngx_uint_t  ngx_control_api_enabled;
