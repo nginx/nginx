@@ -98,6 +98,7 @@ static void ngx_http_upstream_dummy_handler(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static void ngx_http_upstream_next(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_uint_t ft_type);
+static void ngx_http_upstream_connect_handler(ngx_event_t *ev);
 static void ngx_http_upstream_cleanup(void *data);
 static void ngx_http_upstream_finalize_request(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_int_t rc);
@@ -4765,7 +4766,46 @@ ngx_http_upstream_next(ngx_http_request_t *r, ngx_http_upstream_t *u,
         u->peer.connection = NULL;
     }
 
+    if (u->conf->next_upstream_delay) {
+        u->connect_event.handler = ngx_http_upstream_connect_handler;
+        u->connect_event.data = r;
+        u->connect_event.log = r->connection->log;
+
+        ngx_add_timer(&u->connect_event, u->conf->next_upstream_delay);
+
+        return;
+    }
+
     ngx_http_upstream_connect(r, u);
+}
+
+
+static void
+ngx_http_upstream_connect_handler(ngx_event_t *ev)
+{
+    ngx_msec_t            timeout;
+    ngx_connection_t     *c;
+    ngx_http_request_t   *r;
+    ngx_http_upstream_t  *u;
+
+    r = ev->data;
+    c = r->connection;
+    u = r->upstream;
+
+    ngx_http_set_log_request(c->log, r);
+
+    ngx_log_debug2(NGX_LOG_DEBUG_HTTP, c->log, 0,
+                   "http upstream connect: \"%V?%V\"", &r->uri, &r->args);
+
+    timeout = u->conf->next_upstream_timeout;
+
+    if (timeout && ngx_current_msec - u->peer.start_time >= timeout) {
+        ngx_http_upstream_finalize_request(r, u, u->state->status);
+    } else {
+        ngx_http_upstream_connect(r, u);
+    }
+
+    ngx_http_run_posted_requests(c);
 }
 
 
@@ -4798,6 +4838,10 @@ ngx_http_upstream_finalize_request(ngx_http_request_t *r,
 
     *u->cleanup = NULL;
     u->cleanup = NULL;
+
+    if (u->connect_event.timer_set) {
+        ngx_del_timer(&u->connect_event);
+    }
 
     if (u->resolved && u->resolved->ctx) {
         ngx_resolve_name_done(u->resolved->ctx);
