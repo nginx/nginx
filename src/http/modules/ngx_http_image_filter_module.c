@@ -75,6 +75,9 @@ typedef struct {
     ngx_uint_t                   phase;
     ngx_uint_t                   type;
     ngx_uint_t                   force;
+
+    unsigned                     last_buf:1;
+    unsigned                     last_in_chain:1;
 } ngx_http_image_filter_ctx_t;
 
 
@@ -323,6 +326,7 @@ ngx_http_image_body_filter(ngx_http_request_t *r, ngx_chain_t *in)
                 out.buf = ngx_http_image_json(r, NULL);
 
                 if (out.buf) {
+                    out.buf->last_buf = 1;
                     out.next = NULL;
                     ctx->phase = NGX_HTTP_IMAGE_DONE;
 
@@ -377,6 +381,9 @@ ngx_http_image_body_filter(ngx_http_request_t *r, ngx_chain_t *in)
                                               &ngx_http_image_filter_module,
                                               NGX_HTTP_UNSUPPORTED_MEDIA_TYPE);
         }
+
+        out.buf->last_buf = ctx->last_buf;
+        out.buf->last_in_chain = ctx->last_in_chain;
 
         out.next = NULL;
         ctx->phase = NGX_HTTP_IMAGE_PASS;
@@ -508,9 +515,11 @@ ngx_http_image_read(ngx_http_request_t *r, ngx_chain_t *in)
         p = ngx_cpymem(p, b->pos, size);
         b->pos += size;
 
-        if (b->last_buf) {
+        if (b->last_buf || b->last_in_chain) {
             ctx->last = p;
             ctx->length = p - ctx->image;
+            ctx->last_buf = b->last_buf;
+            ctx->last_in_chain = b->last_in_chain;
             return NGX_OK;
         }
     }
@@ -588,7 +597,6 @@ ngx_http_image_json(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
     }
 
     b->memory = 1;
-    b->last_buf = 1;
 
     ngx_http_clean_header(r);
 
@@ -642,7 +650,6 @@ ngx_http_image_asis(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
     b->pos = ctx->image;
     b->last = ctx->last;
     b->memory = 1;
-    b->last_buf = 1;
 
     ngx_http_image_length(r, b);
 
@@ -1080,7 +1087,6 @@ transparent:
     b->pos = out;
     b->last = out + size;
     b->memory = 1;
-    b->last_buf = 1;
 
     ngx_http_image_length(r, b);
     ngx_http_weak_etag(r);
