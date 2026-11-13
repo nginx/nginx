@@ -2917,7 +2917,10 @@ ngx_ssl_handle_recv(ngx_connection_t *c, int n)
 
         if (c->ssl->saved_write_handler) {
 
-            c->write->handler = c->ssl->saved_write_handler;
+            if (c->write->handler == ngx_ssl_write_handler) {
+                c->write->handler = c->ssl->saved_write_handler;
+            }
+
             c->ssl->saved_write_handler = NULL;
             c->write->ready = 1;
 
@@ -2941,7 +2944,10 @@ ngx_ssl_handle_recv(ngx_connection_t *c, int n)
 
         if (c->ssl->saved_write_handler) {
 
-            c->write->handler = c->ssl->saved_write_handler;
+            if (c->write->handler == ngx_ssl_write_handler) {
+                c->write->handler = c->ssl->saved_write_handler;
+            }
+
             c->ssl->saved_write_handler = NULL;
             c->write->ready = 1;
 
@@ -2971,7 +2977,7 @@ ngx_ssl_handle_recv(ngx_connection_t *c, int n)
          * we do not set the timer because there is already the read event timer
          */
 
-        if (c->ssl->saved_write_handler == NULL) {
+        if (c->write->handler != ngx_ssl_write_handler) {
             c->ssl->saved_write_handler = c->write->handler;
             c->write->handler = ngx_ssl_write_handler;
         }
@@ -3227,7 +3233,10 @@ ngx_ssl_write(ngx_connection_t *c, u_char *data, size_t size)
 
         if (c->ssl->saved_read_handler) {
 
-            c->read->handler = c->ssl->saved_read_handler;
+            if (c->read->handler == ngx_ssl_read_handler) {
+                c->read->handler = c->ssl->saved_read_handler;
+            }
+
             c->ssl->saved_read_handler = NULL;
             c->read->ready = 1;
 
@@ -3265,7 +3274,10 @@ ngx_ssl_write(ngx_connection_t *c, u_char *data, size_t size)
 
         if (c->ssl->saved_read_handler) {
 
-            c->read->handler = c->ssl->saved_read_handler;
+            if (c->read->handler == ngx_ssl_read_handler) {
+                c->read->handler = c->ssl->saved_read_handler;
+            }
+
             c->ssl->saved_read_handler = NULL;
             c->read->ready = 1;
 
@@ -3296,7 +3308,7 @@ ngx_ssl_write(ngx_connection_t *c, u_char *data, size_t size)
          * the write event timer
          */
 
-        if (c->ssl->saved_read_handler == NULL) {
+        if (c->read->handler != ngx_ssl_read_handler) {
             c->ssl->saved_read_handler = c->read->handler;
             c->read->handler = ngx_ssl_read_handler;
         }
@@ -3338,7 +3350,10 @@ ngx_ssl_write_early(ngx_connection_t *c, u_char *data, size_t size)
 
         if (c->ssl->saved_read_handler) {
 
-            c->read->handler = c->ssl->saved_read_handler;
+            if (c->read->handler == ngx_ssl_read_handler) {
+                c->read->handler = c->ssl->saved_read_handler;
+            }
+
             c->ssl->saved_read_handler = NULL;
             c->read->ready = 1;
 
@@ -3372,7 +3387,10 @@ ngx_ssl_write_early(ngx_connection_t *c, u_char *data, size_t size)
 
         if (c->ssl->saved_read_handler) {
 
-            c->read->handler = c->ssl->saved_read_handler;
+            if (c->read->handler == ngx_ssl_read_handler) {
+                c->read->handler = c->ssl->saved_read_handler;
+            }
+
             c->ssl->saved_read_handler = NULL;
             c->read->ready = 1;
 
@@ -3411,7 +3429,7 @@ ngx_ssl_write_early(ngx_connection_t *c, u_char *data, size_t size)
          * the write event timer
          */
 
-        if (c->ssl->saved_read_handler == NULL) {
+        if (c->read->handler != ngx_ssl_read_handler) {
             c->ssl->saved_read_handler = c->read->handler;
             c->read->handler = ngx_ssl_read_handler;
         }
@@ -3469,7 +3487,10 @@ ngx_ssl_sendfile(ngx_connection_t *c, ngx_buf_t *file, size_t size)
 
         if (c->ssl->saved_read_handler) {
 
-            c->read->handler = c->ssl->saved_read_handler;
+            if (c->read->handler == ngx_ssl_read_handler) {
+                c->read->handler = c->ssl->saved_read_handler;
+            }
+
             c->ssl->saved_read_handler = NULL;
             c->read->ready = 1;
 
@@ -3537,7 +3558,10 @@ ngx_ssl_sendfile(ngx_connection_t *c, ngx_buf_t *file, size_t size)
 
         if (c->ssl->saved_read_handler) {
 
-            c->read->handler = c->ssl->saved_read_handler;
+            if (c->read->handler == ngx_ssl_read_handler) {
+                c->read->handler = c->ssl->saved_read_handler;
+            }
+
             c->ssl->saved_read_handler = NULL;
             c->read->ready = 1;
 
@@ -3585,7 +3609,7 @@ ngx_ssl_sendfile(ngx_connection_t *c, ngx_buf_t *file, size_t size)
          * the write event timer
          */
 
-        if (c->ssl->saved_read_handler == NULL) {
+        if (c->read->handler != ngx_ssl_read_handler) {
             c->ssl->saved_read_handler = c->read->handler;
             c->read->handler = ngx_ssl_read_handler;
         }
