@@ -286,7 +286,7 @@ struct ngx_quic_connection_s {
     ngx_quic_streams_t                streams;
     ngx_quic_congestion_t             congestion;
 
-    uint64_t                          rst_pnum;    /* first on validated path */
+    uint64_t                          rst_pnum;    /* first after reset */
 
     off_t                             received;
 
