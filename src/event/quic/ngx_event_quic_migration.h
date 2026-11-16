@@ -37,6 +37,7 @@ ngx_int_t ngx_quic_handle_migration(ngx_connection_t *c,
     ngx_quic_header_t *pkt);
 
 void ngx_quic_path_handler(ngx_event_t *ev);
+void ngx_quic_retry_path_challenges(ngx_connection_t *c);
 
 void ngx_quic_discover_path_mtu(ngx_connection_t *c, ngx_quic_path_t *path);
 ngx_int_t ngx_quic_handle_path_mtu(ngx_connection_t *c,
