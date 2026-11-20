@@ -293,7 +293,8 @@ ngx_ssl_cache_fetch(ngx_conf_t *cf, ngx_uint_t index, char **err,
     cn->mtime = mtime;
     cn->uniq = uniq;
 
-    ngx_cpystrn(cn->id.data, id.data, id.len + 1);
+    ngx_memcpy(cn->id.data, id.data, id.len);
+    cn->id.data[id.len] = '\0';
 
     ngx_queue_init(&cn->queue);
 
@@ -417,7 +418,8 @@ ngx_ssl_cache_connection_fetch(ngx_ssl_cache_t *cache, ngx_pool_t *pool,
     cn->value = value;
     cn->created = now;
 
-    ngx_cpystrn(cn->id.data, id.data, id.len + 1);
+    ngx_memcpy(cn->id.data, id.data, id.len);
+    cn->id.data[id.len] = '\0';
 
     if (id.type == NGX_SSL_CACHE_PATH) {
 

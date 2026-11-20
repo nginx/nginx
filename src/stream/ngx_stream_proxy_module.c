@@ -1495,7 +1495,8 @@ ngx_stream_proxy_ssl_name(ngx_stream_session_t *s)
         return NGX_ERROR;
     }
 
-    (void) ngx_cpystrn(p, name.data, name.len + 1);
+    ngx_memcpy(p, name.data, name.len);
+    p[name.len] = '\0';
 
     name.data = p;
 

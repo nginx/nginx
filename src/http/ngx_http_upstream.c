@@ -2011,7 +2011,8 @@ ngx_http_upstream_ssl_name(ngx_http_request_t *r, ngx_http_upstream_t *u,
         return NGX_ERROR;
     }
 
-    (void) ngx_cpystrn(p, name.data, name.len + 1);
+    ngx_memcpy(p, name.data, name.len);
+    p[name.len] = '\0';
 
     name.data = p;
 
