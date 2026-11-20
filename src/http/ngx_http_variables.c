@@ -938,12 +938,14 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, ngx_str_t *var,
     ngx_list_part_t *part, size_t prefix)
 {
-    u_char           *p;
+    u_char           *p, *end;
     size_t            len;
     ngx_uint_t        i;
-    ngx_table_elt_t  *header, *h, **ph;
+    ngx_list_part_t  *start;
+    ngx_table_elt_t  *header, *h;
 
-    ph = &h;
+    h = NULL;
+    start = part;
     len = 0;
 
     header = part->elts;
@@ -966,11 +968,8 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
 
         len += header[i].value.len + 2;
 
-        *ph = &header[i];
-        ph = &header[i].next;
+        h = &header[i];
     }
-
-    *ph = NULL;
 
     if (h == NULL) {
         v->not_found = 1;
@@ -979,7 +978,7 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
 
     len -= 2;
 
-    if (h->next == NULL) {
+    if (len == h->value.len) {
 
         v->len = h->value.len;
         v->valid = 1;
@@ -1001,17 +1000,34 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
     v->not_found = 0;
     v->data = p;
 
-    for ( ;; ) {
+    end = p + len;
 
-        p = ngx_copy(p, h->value.data, h->value.len);
+    part = start;
+    header = part->elts;
 
-        if (h->next == NULL) {
+    for (i = 0; /* void */ ; i++) {
+
+        if (i >= part->nelts) {
+            if (part->next == NULL) {
+                break;
+            }
+
+            part = part->next;
+            header = part->elts;
+            i = 0;
+        }
+
+        if (ngx_http_unknown_header_match(&header[i], var, prefix) != NGX_OK) {
+            continue;
+        }
+
+        p = ngx_copy(p, header[i].value.data, header[i].value.len);
+
+        if (p == end) {
             break;
         }
 
         *p++ = ','; *p++ = ' ';
-
-        h = h->next;
     }
 
     return NGX_OK;
