@@ -46,7 +46,8 @@ ngx_get_full_name(ngx_pool_t *pool, ngx_str_t *prefix, ngx_str_t *name)
     }
 
     p = ngx_cpymem(n, prefix->data, len);
-    ngx_cpystrn(p, name->data, name->len + 1);
+    p = ngx_cpymem(p, name->data, name->len);
+    *p = '\0';
 
     name->len += len;
     name->data = n;
