@@ -36,6 +36,8 @@ static ngx_int_t ngx_http_variable_unknown_header_out(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
 static ngx_int_t ngx_http_variable_unknown_trailer_out(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
+static ngx_int_t ngx_http_unknown_header_match(ngx_table_elt_t *header,
+    ngx_str_t *var, size_t prefix);
 static ngx_int_t ngx_http_variable_request_line(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
 static ngx_int_t ngx_http_variable_cookie(ngx_http_request_t *r,
@@ -936,9 +938,9 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, ngx_str_t *var,
     ngx_list_part_t *part, size_t prefix)
 {
-    u_char           *p, ch;
+    u_char           *p;
     size_t            len;
-    ngx_uint_t        i, n;
+    ngx_uint_t        i;
     ngx_table_elt_t  *header, *h, **ph;
 
     ph = &h;
@@ -958,30 +960,7 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
             i = 0;
         }
 
-        if (header[i].hash == 0) {
-            continue;
-        }
-
-        if (header[i].key.len != var->len - prefix) {
-            continue;
-        }
-
-        for (n = 0; n < var->len - prefix; n++) {
-            ch = header[i].key.data[n];
-
-            if (ch >= 'A' && ch <= 'Z') {
-                ch |= 0x20;
-
-            } else if (ch == '-') {
-                ch = '_';
-            }
-
-            if (var->data[n + prefix] != ch) {
-                break;
-            }
-        }
-
-        if (n != var->len - prefix) {
+        if (ngx_http_unknown_header_match(&header[i], var, prefix) != NGX_OK) {
             continue;
         }
 
@@ -1033,6 +1012,40 @@ ngx_http_variable_unknown_header(ngx_http_request_t *r,
         *p++ = ','; *p++ = ' ';
 
         h = h->next;
+    }
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_unknown_header_match(ngx_table_elt_t *header, ngx_str_t *var,
+    size_t prefix)
+{
+    u_char      ch;
+    ngx_uint_t  n;
+
+    if (header->hash == 0) {
+        return NGX_DECLINED;
+    }
+
+    if (header->key.len != var->len - prefix) {
+        return NGX_DECLINED;
+    }
+
+    for (n = 0; n < var->len - prefix; n++) {
+        ch = header->key.data[n];
+
+        if (ch >= 'A' && ch <= 'Z') {
+            ch |= 0x20;
+
+        } else if (ch == '-') {
+            ch = '_';
+        }
+
+        if (var->data[n + prefix] != ch) {
+            return NGX_DECLINED;
+        }
     }
 
     return NGX_OK;
