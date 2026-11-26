@@ -889,7 +889,7 @@ ngx_http_scgi_create_request(ngx_http_request_t *r)
 
             if (field_name.len + 1 != key_len) {
                 ngx_log_error(NGX_LOG_ALERT, r->connection->log, 0,
-                              "scgi field value length mismatch");
+                              "scgi field name length mismatch");
                 return NGX_ERROR;
             }
 
