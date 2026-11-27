@@ -638,6 +638,10 @@ ngx_quic_do_init_streams(ngx_connection_t *c)
 
     qc->streams.initialized = 1;
 
+    if (ngx_quic_can_shutdown(c) == NGX_OK) {
+        ngx_reusable_connection(c, 1);
+    }
+
     if (!qc->closing && qc->close.timer_set) {
         ngx_del_timer(&qc->close);
     }
