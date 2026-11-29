@@ -812,9 +812,10 @@ ngx_http_script_add_code(ngx_array_t *codes, size_t size, void *code)
         return NULL;
     }
 
-    if (code) {
-        if (elts != codes->elts) {
-            p = code;
+    if (code && elts != codes->elts) {
+        p = code;
+
+        if (*p) {
             *p += (u_char *) codes->elts - elts;
         }
     }
