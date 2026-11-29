@@ -9,7 +9,6 @@ types {
     application/atom+xml                             atom;
     application/rss+xml                              rss;
 
-    text/mathml                                      mml;
     text/plain                                       txt;
     text/vnd.sun.j2me.app-descriptor                 jad;
     text/vnd.wap.wml                                 wml;
@@ -31,6 +30,7 @@ types {
     application/java-archive                         jar war ear;
     application/json                                 json;
     application/mac-binhex40                         hqx;
+    application/mathml+xml                           mml;
     application/msword                               doc;
     application/pdf                                  pdf;
     application/postscript                           ps eps ai;
