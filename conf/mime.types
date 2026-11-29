@@ -39,6 +39,7 @@ types {
     application/vnd.debian.binary-package            deb udeb;
     application/vnd.google-earth.kml+xml             kml;
     application/vnd.google-earth.kmz                 kmz;
+    application/vnd.microsoft.portable-executable    exe dll;
     application/vnd.ms-excel                         xls;
     application/vnd.ms-fontobject                    eot;
     application/vnd.ms-powerpoint                    ppt;
@@ -73,7 +74,7 @@ types {
     application/xspf+xml                             xspf;
     application/zip                                  zip;
 
-    application/octet-stream                         bin exe dll;
+    application/octet-stream                         bin;
     application/octet-stream                         dmg;
     application/octet-stream                         iso img;
     application/octet-stream                         msi msp msm;
