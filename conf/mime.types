@@ -71,7 +71,7 @@ types {
     application/x-tcl                                tcl tk;
     application/x-x509-ca-cert                       der pem crt;
     application/x-xpinstall                          xpi;
-    application/xhtml+xml                            xhtml;
+    application/xhtml+xml                            xhtml xht;
     application/xspf+xml                             xspf;
     application/zip                                  zip;
 
