@@ -277,7 +277,7 @@ ngx_syslog_writer(ngx_log_t *log, ngx_uint_t level, u_char *buf,
         len = NGX_SYSLOG_MAX_STR - head_len;
     }
 
-    p = ngx_snprintf(p, len, "%s", buf);
+    p = ngx_snprintf(p, len, "%*s", len, buf);
 
     (void) ngx_syslog_send(peer, msg, p - msg);
 
