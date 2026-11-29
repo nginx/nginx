@@ -2735,8 +2735,6 @@ ngx_ssl_ocsp_log_error(ngx_log_t *log, u_char *buf, size_t len)
 
     if (ctx && ctx->name) {
         p = ngx_snprintf(buf, len, ", certificate: \"%s\"", ctx->name);
-        len -= p - buf;
-        buf = p;
     }
 
     return p;
