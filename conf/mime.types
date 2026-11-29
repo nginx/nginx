@@ -82,7 +82,7 @@ types {
 
     audio/midi                                       mid midi kar;
     audio/mpeg                                       mp1 mp2 mp3;
-    audio/ogg                                        ogg;
+    audio/ogg                                        oga ogg spx opus;
     audio/x-m4a                                      m4a;
     audio/x-realaudio                                ra;
 
