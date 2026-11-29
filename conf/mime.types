@@ -36,7 +36,7 @@ types {
     application/postscript                           ps eps ai;
     application/rtf                                  rtf;
     application/vnd.adobe.flash.movie                swf;
-    application/vnd.apple.mpegurl                    m3u8;
+    application/vnd.apple.mpegurl                    m3u8 m3u;
     application/vnd.debian.binary-package            deb udeb;
     application/vnd.google-earth.kml+xml             kml;
     application/vnd.google-earth.kmz                 kmz;
