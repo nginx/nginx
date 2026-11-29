@@ -81,7 +81,7 @@ types {
     application/octet-stream                         msi msp msm;
 
     audio/midi                                       mid midi kar;
-    audio/mpeg                                       mp3;
+    audio/mpeg                                       mp1 mp2 mp3;
     audio/ogg                                        ogg;
     audio/x-m4a                                      m4a;
     audio/x-realaudio                                ra;
