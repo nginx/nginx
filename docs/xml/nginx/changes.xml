@@ -5,6 +5,169 @@
 <change_log title="nginx">
 
 
+<changes ver="1.31.11" date="2026-12-09">
+
+<change type="security">
+<para lang="ru">
+если во время отбрасывания тела запроса создавался подзапрос,
+в рабочем процессе могло произойти обращение
+к ранее освобождённой памяти
+(CVE-2026-137663).
+</para>
+<para lang="en">
+use-after-free might occur in a worker process
+if a subrequest was created while discarding the request body
+(CVE-2026-137663).
+</para>
+</change>
+
+<change type="security">
+<para lang="ru">
+при использовании TLSv1.3
+в рабочем процессе мог произойти segmentation fault,
+если соединение переходило в состояние keepalive
+с незавершённой операцией записи
+(CVE-2026-141128).
+</para>
+<para lang="en">
+a segmentation fault might occur in a worker process
+when using TLSv1.3
+if a connection switched to the keepalive state
+with a pending write operation
+(CVE-2026-141128).
+</para>
+</change>
+
+<change type="security">
+<para lang="ru">
+при использовании директивы underscores_in_headers
+проксирование специально созданного запроса
+на FastCGI-, SCGI- или uwsgi-бэкенды
+могло приводить к переполнению буфера в рабочем процессе
+(CVE-2026-141132).
+</para>
+<para lang="en">
+a buffer overflow might occur in a worker process
+when using the "underscores_in_headers" directive
+while proxying a specially crafted request
+to FastCGI, SCGI, or uwsgi backends
+(CVE-2026-141132).
+</para>
+</change>
+
+<change type="security">
+<para lang="ru">
+если в директивах root или alias использовались переменные,
+которые могли содержать нулевые байты,
+содержимое неинициализированной памяти рабочего процесса
+могло быть отправлено клиенту через переменную $document_root
+(CVE-2026-141133).<br/>
+Спасибо memN0ps (Palo Alto Networks Unit 42).
+</para>
+<para lang="en">
+uninitialized memory of a worker process might be disclosed
+to a client via the $document_root variable
+if the "root" or "alias" directives used variables
+that might contain null characters
+(CVE-2026-141133).<br/>
+Thanks to memN0ps (Palo Alto Networks Unit 42).
+</para>
+</change>
+
+<change type="security">
+<para lang="ru">
+при использовании HTTP/3 с OCSP stapling или директивой ssl_ocsp
+в рабочем процессе могло произойти обращение
+к ранее освобождённой памяти
+(CVE-2026-141135).
+</para>
+<para lang="en">
+use-after-free might occur in a worker process
+when using HTTP/3 with OCSP stapling or the "ssl_ocsp" directive
+(CVE-2026-141135).
+</para>
+</change>
+
+<change type="security">
+<para lang="ru">
+при обработке специально созданного mp4-файла модулем
+ngx_http_mp4_module могло произойти переполнение буфера
+в рабочем процессе
+(CVE-2026-141138).
+</para>
+<para lang="en">
+a buffer overflow might occur in a worker process
+while processing a specially crafted mp4 file
+with the ngx_http_mp4_module
+(CVE-2026-141138).
+</para>
+</change>
+
+<change type="bugfix">
+<para lang="ru">
+запрос мог обрабатываться неверно,
+если результат вычисления директивы root был пустым.
+</para>
+<para lang="en">
+a request might be handled incorrectly,
+if a "root" directive evaluated to an empty value.
+</para>
+</change>
+
+<change type="bugfix">
+<para lang="ru">
+в управлении потоком в модуле ngx_http_v2_module.
+</para>
+<para lang="en">
+in flow control in the ngx_http_v2_module.
+</para>
+</change>
+
+<change type="bugfix">
+<para lang="ru">
+в рабочем процессе мог произойти segmentation fault
+при использовании переменной $ssl_curve
+с OpenSSL до версии 3.5.0, если сессия ещё не была установлена.
+</para>
+<para lang="en">
+a segmentation fault might occur in a worker process
+when using the $ssl_curve variable with OpenSSL prior to 3.5.0
+if no session was established yet.
+</para>
+</change>
+
+<change type="bugfix">
+<para lang="ru">
+директива worker_shutdown_timeout могла не работать
+во время ожидания Auth-Wait в почтовом прокси-сервере.
+</para>
+<para lang="en">
+the "worker_shutdown_timeout" directive might not work
+during Auth-Wait in the mail proxy module.
+</para>
+</change>
+
+<change>
+<para lang="ru">
+Исправления и улучшения в resolver.
+</para>
+<para lang="en">
+Bugfixes and improvements in the resolver.
+</para>
+</change>
+
+<change>
+<para lang="ru">
+Исправления и улучшения в HTTP/3.
+</para>
+<para lang="en">
+Bugfixes and improvements in HTTP/3.
+</para>
+</change>
+
+</changes>
+
+
 <changes ver="1.31.10" date="2026-11-23">
 
 <change type="security">
