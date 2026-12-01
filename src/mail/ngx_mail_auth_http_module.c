@@ -169,6 +169,8 @@ ngx_mail_auth_http_init(ngx_mail_session_t *s)
 
     s->connection->log->action = "in http auth state";
 
+    s->smtp_auth_set = 0;
+
     pool = ngx_create_pool(2048, s->connection->log);
     if (pool == NULL) {
         ngx_mail_session_internal_server_error(s);
@@ -677,6 +679,35 @@ ngx_mail_auth_http_process_headers(ngx_mail_session_t *s,
 
                 ngx_memcpy(ctx->errcode.data, ctx->header_start,
                            ctx->errcode.len);
+
+                continue;
+            }
+
+            if (len == sizeof("Auth-SMTP") - 1
+                && ngx_strncasecmp(ctx->header_name_start,
+                                   (u_char *) "Auth-SMTP",
+                                   sizeof("Auth-SMTP") - 1)
+                   == 0)
+            {
+                len = ctx->header_end - ctx->header_start;
+
+                if (len == sizeof("no") - 1
+                    && ngx_strncasecmp(ctx->header_start, (u_char *) "no",
+                                       sizeof("no") - 1)
+                       == 0)
+                {
+                    s->smtp_auth = 0;
+                    s->smtp_auth_set = 1;
+
+                } else if (len == sizeof("yes") - 1
+                           && ngx_strncasecmp(ctx->header_start,
+                                              (u_char *) "yes",
+                                              sizeof("yes") - 1)
+                              == 0)
+                {
+                    s->smtp_auth = 1;
+                    s->smtp_auth_set = 1;
+                }
 
                 continue;
             }
