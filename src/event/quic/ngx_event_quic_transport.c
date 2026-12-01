@@ -1648,7 +1648,7 @@ ngx_quic_parse_transport_param(u_char *p, u_char *end, uint64_t id,
     case NGX_QUIC_TP_ACTIVE_CONNECTION_ID_LIMIT:
 
         p = ngx_quic_parse_int(p, end, &varint);
-        if (p == NULL) {
+        if (p == NULL || p != end) {
             return NGX_ERROR;
         }
         break;
