@@ -747,8 +747,8 @@ ngx_http_image_size(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
             return NGX_DECLINED;
         }
 
-        width = p[18] * 256 + p[19];
-        height = p[22] * 256 + p[23];
+        width = (ngx_uint_t) p[16] << 24 | p[17] << 16 | p[18] << 8 | p[19];
+        height = (ngx_uint_t) p[20] << 24 | p[21] << 16 | p[22] << 8 | p[23];
 
         break;
 
