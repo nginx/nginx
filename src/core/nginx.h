@@ -9,8 +9,8 @@
 #define _NGINX_H_INCLUDED_
 
 
-#define nginx_version      1030008
-#define NGINX_VERSION      "1.30.8"
+#define nginx_version      1030009
+#define NGINX_VERSION      "1.30.9"
 #define NGINX_VER          "nginx/" NGINX_VERSION
 
 #ifdef NGX_BUILD
