@@ -277,7 +277,7 @@ ngx_http_upstream_zone_copy_peers(ngx_slab_pool_t *shpool,
         }
 
         *peerp = peer;
-        (*peers->config)++;
+        peer->id = ++(*peers->config);
     }
 
     for (peerp = &peers->resolve; *peerp; peerp = &peer->next) {
@@ -324,7 +324,7 @@ ngx_http_upstream_zone_copy_peers(ngx_slab_pool_t *shpool,
         }
 
         *peerp = peer;
-        (*backup->config)++;
+        peer->id = ++(*backup->config);
     }
 
     for (peerp = &backup->resolve; *peerp; peerp = &peer->next) {
@@ -596,7 +596,7 @@ ngx_http_upstream_zone_preresolve(ngx_http_upstream_rr_peer_t *resolve,
                 ngx_http_upstream_copy_round_robin_sid(peer, template);
 #endif
 
-                (*peers->config)++;
+                peer->id = ++(*peers->config);
 
                 *peerp = peer;
                 peerp = &peer->next;
@@ -1000,7 +1000,7 @@ again:
         peers->tries += (peer->down == 0);
         peers->total_weight += peer->weight;
         peers->weighted = (peers->total_weight != peers->number);
-        (*peers->config)++;
+        peer->id = ++(*peers->config);
 
         ngx_http_upstream_zone_set_single(uscf);
     }
