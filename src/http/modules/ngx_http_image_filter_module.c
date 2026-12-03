@@ -541,9 +541,13 @@ ngx_http_image_process(ngx_http_request_t *r)
         return ngx_http_image_json(r, rc == NGX_OK ? ctx : NULL);
     }
 
-    ctx->angle = ngx_http_image_filter_get_value(r, conf->acv, conf->angle);
+    if (rc == NGX_ERROR) {
+            return NULL;
+        }
 
-    if (conf->filter == NGX_HTTP_IMAGE_ROTATE) {
+        ctx->angle = ngx_http_image_filter_get_value(r, conf->acv, conf->angle);
+
+        if (conf->filter == NGX_HTTP_IMAGE_ROTATE) {
 
         if (ctx->angle != 90 && ctx->angle != 180 && ctx->angle != 270) {
             return NULL;
@@ -747,10 +751,20 @@ ngx_http_image_size(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
             return NGX_DECLINED;
         }
 
-        width = p[18] * 256 + p[19];
-        height = p[22] * 256 + p[23];
+        width = ((ngx_uint_t) p[16] << 24) | ((ngx_uint_t) p[17] << 16)
+                        | ((ngx_uint_t) p[18] << 8) | (ngx_uint_t) p[19];
 
-        break;
+                height = ((ngx_uint_t) p[20] << 24) | ((ngx_uint_t) p[21] << 16)
+                         | ((ngx_uint_t) p[22] << 8) | (ngx_uint_t) p[23];
+
+                if (width > 0xffff || height > 0xffff) {
+                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                                  "PNG image dimensions %ui x %ui are too large",
+                                  width, height);
+                    return NGX_ERROR;
+                }
+
+                break;
 
     case NGX_HTTP_IMAGE_WEBP:
 
