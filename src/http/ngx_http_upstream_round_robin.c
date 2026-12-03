@@ -15,6 +15,25 @@
                                     + ((p)->next ? (p)->next->tries : 0))
 
 
+#if (NGX_HTTP_UPSTREAM_ZONE)
+
+typedef struct {
+    ngx_http_request_t  *request;
+    ngx_uint_t           config;
+    size_t               size;
+    uintptr_t            bits[1];
+} ngx_http_upstream_rr_bitmap_t;
+
+#define ngx_http_upstream_rr_bitmap(rrp)                                      \
+    ((ngx_http_upstream_rr_bitmap_t *)                                        \
+     ((u_char *) (rrp)->tried - offsetof(ngx_http_upstream_rr_bitmap_t, bits)))
+
+#endif
+
+
+static ngx_int_t ngx_http_upstream_init_tried(ngx_http_request_t *r,
+    ngx_http_upstream_rr_peer_data_t *rrp, ngx_uint_t n);
+
 #if (NGX_HTTP_UPSTREAM_SID)
 static ngx_int_t ngx_http_upstream_create_sid(ngx_conf_t *cf,
     ngx_http_upstream_rr_peer_t *peer, ngx_str_t *route);
@@ -164,6 +183,7 @@ ngx_http_upstream_init_round_robin(ngx_conf_t *cf,
         peerp = &peers->peer;
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
+        peers->resolvable = resolve;
         rpeerp = &peers->resolve;
 #endif
 
@@ -306,6 +326,7 @@ ngx_http_upstream_init_round_robin(ngx_conf_t *cf,
         peerp = &backup->peer;
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
+        backup->resolvable = resolve;
         rpeerp = &backup->resolve;
 #endif
 
@@ -548,17 +569,8 @@ ngx_http_upstream_init_round_robin_peer(ngx_http_request_t *r,
 
     ngx_http_upstream_rr_peers_unlock(rrp->peers);
 
-    if (n <= 8 * sizeof(uintptr_t)) {
-        rrp->tried = &rrp->data;
-        rrp->data = 0;
-
-    } else {
-        n = (n + (8 * sizeof(uintptr_t) - 1)) / (8 * sizeof(uintptr_t));
-
-        rrp->tried = ngx_pcalloc(r->pool, n * sizeof(uintptr_t));
-        if (rrp->tried == NULL) {
-            return NGX_ERROR;
-        }
+    if (ngx_http_upstream_init_tried(r, rrp, n) != NGX_OK) {
+        return NGX_ERROR;
     }
 
     r->upstream->peer.get = ngx_http_upstream_get_round_robin_peer;
@@ -581,7 +593,7 @@ ngx_http_upstream_create_round_robin_peer(ngx_http_request_t *r,
     u_char                            *p;
     size_t                             len;
     socklen_t                          socklen;
-    ngx_uint_t                         i, n;
+    ngx_uint_t                         i;
     struct sockaddr                   *sockaddr;
     ngx_http_upstream_rr_peer_t       *peer, **peerp;
     ngx_http_upstream_rr_peers_t      *peers;
@@ -667,18 +679,8 @@ ngx_http_upstream_create_round_robin_peer(ngx_http_request_t *r,
     rrp->current = NULL;
     rrp->config = 0;
 
-    if (rrp->peers->number <= 8 * sizeof(uintptr_t)) {
-        rrp->tried = &rrp->data;
-        rrp->data = 0;
-
-    } else {
-        n = (rrp->peers->number + (8 * sizeof(uintptr_t) - 1))
-                / (8 * sizeof(uintptr_t));
-
-        rrp->tried = ngx_pcalloc(r->pool, n * sizeof(uintptr_t));
-        if (rrp->tried == NULL) {
-            return NGX_ERROR;
-        }
+    if (ngx_http_upstream_init_tried(r, rrp, peers->number) != NGX_OK) {
+        return NGX_ERROR;
     }
 
     r->upstream->peer.get = ngx_http_upstream_get_round_robin_peer;
@@ -693,13 +695,84 @@ ngx_http_upstream_create_round_robin_peer(ngx_http_request_t *r,
 }
 
 
+static ngx_int_t
+ngx_http_upstream_init_tried(ngx_http_request_t *r,
+    ngx_http_upstream_rr_peer_data_t *rrp, ngx_uint_t n)
+{
+    size_t                          size;
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    ngx_http_upstream_rr_bitmap_t  *bitmap;
+#endif
+
+    n = (n + 8 * sizeof(uintptr_t) - 1) / (8 * sizeof(uintptr_t));
+    size = ngx_max(n, 1) * sizeof(uintptr_t);
+
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    if (rrp->peers->resolvable) {
+        bitmap = ngx_pcalloc(r->pool,
+                             offsetof(ngx_http_upstream_rr_bitmap_t, bits)
+                             + size);
+        if (bitmap == NULL) {
+            return NGX_ERROR;
+        }
+
+        bitmap->request = r;
+        bitmap->config = rrp->config;
+        bitmap->size = size;
+        rrp->tried = bitmap->bits;
+        return NGX_OK;
+    }
+#endif
+
+    if (n <= 1) {
+        rrp->tried = &rrp->data;
+        rrp->data = 0;
+
+    } else {
+        rrp->tried = ngx_pcalloc(r->pool, size);
+        if (rrp->tried == NULL) {
+            return NGX_ERROR;
+        }
+    }
+
+    return NGX_OK;
+}
+
+
+void
+ngx_http_upstream_rr_backup(ngx_http_upstream_rr_peer_data_t *rrp)
+{
+    ngx_uint_t                      n;
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    ngx_http_upstream_rr_bitmap_t  *bitmap;
+#endif
+
+    rrp->peers = rrp->peers->next;
+
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    if (rrp->peers->resolvable) {
+        bitmap = ngx_http_upstream_rr_bitmap(rrp);
+        bitmap->config = rrp->config;
+        ngx_memzero(rrp->tried, bitmap->size);
+        return;
+    }
+#endif
+
+    n = (rrp->peers->number + 8 * sizeof(uintptr_t) - 1)
+        / (8 * sizeof(uintptr_t));
+    ngx_memzero(rrp->tried, n * sizeof(uintptr_t));
+}
+
+
 ngx_int_t
 ngx_http_upstream_get_round_robin_peer(ngx_peer_connection_t *pc, void *data)
 {
     ngx_http_upstream_rr_peer_data_t  *rrp = data;
 
     ngx_int_t                      rc;
-    ngx_uint_t                     i, n;
+#if (NGX_HTTP_UPSTREAM_SID)
+    ngx_uint_t                     i;
+#endif
     ngx_http_upstream_rr_peer_t   *peer;
     ngx_http_upstream_rr_peers_t  *peers;
 
@@ -714,7 +787,16 @@ ngx_http_upstream_get_round_robin_peer(ngx_peer_connection_t *pc, void *data)
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
     if (peers->config && rrp->config != *peers->config) {
-        goto busy;
+        rc = ngx_http_upstream_rebuild_tried(rrp);
+        if (rc != NGX_OK) {
+            pc->name = peers->name;
+            ngx_http_upstream_rr_peers_unlock(peers);
+            return rc;
+        }
+
+        if (peers->single && (rrp->tried[0] & 1)) {
+            goto failed;
+        }
     }
 #endif
 
@@ -775,14 +857,7 @@ failed:
 
         ngx_log_debug0(NGX_LOG_DEBUG_HTTP, pc->log, 0, "backup servers");
 
-        rrp->peers = peers->next;
-
-        n = (rrp->peers->number + (8 * sizeof(uintptr_t) - 1))
-                / (8 * sizeof(uintptr_t));
-
-        for (i = 0; i < n; i++) {
-            rrp->tried[i] = 0;
-        }
+        ngx_http_upstream_rr_backup(rrp);
 
         ngx_http_upstream_rr_peers_unlock(peers);
 
@@ -795,16 +870,73 @@ failed:
         ngx_http_upstream_rr_peers_wlock(peers);
     }
 
-#if (NGX_HTTP_UPSTREAM_ZONE)
-busy:
-#endif
-
     ngx_http_upstream_rr_peers_unlock(peers);
 
     pc->name = peers->name;
 
     return NGX_BUSY;
 }
+
+
+#if (NGX_HTTP_UPSTREAM_ZONE)
+
+ngx_int_t
+ngx_http_upstream_rebuild_tried(ngx_http_upstream_rr_peer_data_t *rrp)
+{
+    ngx_uint_t                      i, j, n;
+    ngx_http_upstream_state_t      *state;
+    ngx_http_upstream_rr_peer_t    *peer;
+    ngx_http_upstream_rr_bitmap_t  *bitmap;
+
+    if (!rrp->peers->resolvable) {
+        return NGX_BUSY;
+    }
+
+    bitmap = ngx_http_upstream_rr_bitmap(rrp);
+
+    if (bitmap->config == *rrp->peers->config) {
+        return NGX_OK;
+    }
+
+    if (rrp->peers->number > 8 * bitmap->size) {
+        if (ngx_http_upstream_init_tried(bitmap->request, rrp,
+                                         rrp->peers->number)
+            != NGX_OK)
+        {
+            return NGX_ERROR;
+        }
+
+        bitmap = ngx_http_upstream_rr_bitmap(rrp);
+
+    } else {
+        ngx_memzero(rrp->tried, bitmap->size);
+    }
+
+    /*
+     * Peer positions may have changed.  Recover attempts made since the
+     * last internal redirect using the generation each peer was added in.
+     * Keep rrp->config for balancers with generation-specific state.
+     */
+
+    state = bitmap->request->upstream_states->elts;
+    n = bitmap->request->upstream_states->nelts - 1;
+
+    for (j = n; j > 0 && state[j - 1].peer; j--) {
+        for (peer = rrp->peers->peer, i = 0; peer; peer = peer->next, i++) {
+            if (peer->id == state[j - 1].peer_id) {
+                rrp->tried[i / (8 * sizeof(uintptr_t))]
+                    |= (uintptr_t) 1 << i % (8 * sizeof(uintptr_t));
+                break;
+            }
+        }
+    }
+
+    bitmap->config = *rrp->peers->config;
+
+    return NGX_OK;
+}
+
+#endif
 
 
 static ngx_http_upstream_rr_peer_t *
@@ -1027,6 +1159,9 @@ ngx_http_upstream_free_round_robin_peer_locked(ngx_peer_connection_t *pc,
 
     time_t                       now;
     ngx_http_upstream_rr_peer_t  *peer;
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    ngx_http_upstream_state_t    *attempt;
+#endif
 
     ngx_log_debug2(NGX_LOG_DEBUG_HTTP, pc->log, 0,
                    "free rr peer %ui %ui", pc->tries, state);
@@ -1035,7 +1170,14 @@ ngx_http_upstream_free_round_robin_peer_locked(ngx_peer_connection_t *pc,
 
     peer = rrp->current;
 
-    if (rrp->peers->single) {
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    if (state && rrp->peers->resolvable) {
+        attempt = ngx_http_upstream_rr_bitmap(rrp)->request->upstream->state;
+        attempt->peer_id = peer->id;
+    }
+#endif
+
+    if (rrp->peers->single && peer == rrp->peers->peer) {
 
         if (peer->fails) {
             peer->fails = 0;
