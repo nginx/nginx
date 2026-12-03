@@ -6954,7 +6954,9 @@ ngx_http_upstream_bind_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
 
     ngx_int_t                           rc;
     ngx_str_t                          *value;
+    ngx_uint_t                          i, n;
     ngx_http_complex_value_t            cv;
+    ngx_http_upstream_local_addr_t     *a;
     ngx_http_upstream_local_t         **plocal, *local;
     ngx_http_compile_complex_value_t    ccv;
 
@@ -6971,16 +6973,6 @@ ngx_http_upstream_bind_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
         return NGX_CONF_OK;
     }
 
-    ngx_memzero(&ccv, sizeof(ngx_http_compile_complex_value_t));
-
-    ccv.cf = cf;
-    ccv.value = &value[1];
-    ccv.complex_value = &cv;
-
-    if (ngx_http_compile_complex_value(&ccv) != NGX_OK) {
-        return NGX_CONF_ERROR;
-    }
-
     local = ngx_pcalloc(cf->pool, sizeof(ngx_http_upstream_local_t));
     if (local == NULL) {
         return NGX_CONF_ERROR;
@@ -6988,58 +6980,87 @@ ngx_http_upstream_bind_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
 
     *plocal = local;
 
-    if (cv.lengths) {
-        local->value = ngx_palloc(cf->pool, sizeof(ngx_http_complex_value_t));
-        if (local->value == NULL) {
+    n = cf->args->nelts - 1;
+
+    if (n > 1 && ngx_strcmp(value[n].data, "transparent") == 0) {
+#if (NGX_HAVE_TRANSPARENT_PROXY)
+        ngx_core_conf_t  *ccf;
+
+        ccf = (ngx_core_conf_t *) ngx_get_conf(cf->cycle->conf_ctx,
+                                               ngx_core_module);
+
+        ccf->transparent = 1;
+        local->transparent = 1;
+#else
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "transparent proxying is not supported "
+                           "on this platform, ignored");
+#endif
+        n--;
+    }
+
+    if (n > 1 && (!(cmd->type & NGX_CONF_TAKE3) || n != 2)) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "invalid parameter \"%V\"", &value[n]);
+        return NGX_CONF_ERROR;
+    }
+
+    local->naddrs = n;
+
+    for (i = 0; i < n; i++) {
+        ngx_memzero(&ccv, sizeof(ngx_http_compile_complex_value_t));
+
+        ccv.cf = cf;
+        ccv.value = &value[i + 1];
+        ccv.complex_value = &cv;
+
+        if (ngx_http_compile_complex_value(&ccv) != NGX_OK) {
             return NGX_CONF_ERROR;
         }
 
-        *local->value = cv;
+        a = &local->addrs[i];
 
-    } else {
-        local->addr = ngx_palloc(cf->pool, sizeof(ngx_addr_t));
-        if (local->addr == NULL) {
-            return NGX_CONF_ERROR;
-        }
+        if (cv.lengths) {
+            a->value = ngx_palloc(cf->pool,
+                                  sizeof(ngx_http_complex_value_t));
+            if (a->value == NULL) {
+                return NGX_CONF_ERROR;
+            }
 
-        rc = ngx_parse_addr_port(cf->pool, local->addr, value[1].data,
-                                 value[1].len);
+            *a->value = cv;
 
-        switch (rc) {
-        case NGX_OK:
-            local->addr->name = value[1];
-            break;
+        } else {
+            a->addr = ngx_palloc(cf->pool, sizeof(ngx_addr_t));
+            if (a->addr == NULL) {
+                return NGX_CONF_ERROR;
+            }
 
-        case NGX_DECLINED:
-            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                               "invalid address \"%V\"", &value[1]);
-            /* fall through */
+            rc = ngx_parse_addr_port(cf->pool, a->addr, value[i + 1].data,
+                                     value[i + 1].len);
 
-        default:
-            return NGX_CONF_ERROR;
+            switch (rc) {
+            case NGX_OK:
+                a->addr->name = value[i + 1];
+                break;
+
+            case NGX_DECLINED:
+                ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                                   "invalid address \"%V\"", &value[i + 1]);
+                /* fall through */
+
+            default:
+                return NGX_CONF_ERROR;
+            }
         }
     }
 
-    if (cf->args->nelts > 2) {
-        if (ngx_strcmp(value[2].data, "transparent") == 0) {
-#if (NGX_HAVE_TRANSPARENT_PROXY)
-            ngx_core_conf_t  *ccf;
-
-            ccf = (ngx_core_conf_t *) ngx_get_conf(cf->cycle->conf_ctx,
-                                                   ngx_core_module);
-
-            ccf->transparent = 1;
-            local->transparent = 1;
-#else
-            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                               "transparent proxying is not supported "
-                               "on this platform, ignored");
-#endif
-        } else {
-            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                               "invalid parameter \"%V\"", &value[2]);
-            return NGX_CONF_ERROR;
-        }
+    if (n == 2 && local->addrs[0].addr && local->addrs[1].addr
+        && local->addrs[0].addr->sockaddr->sa_family
+           == local->addrs[1].addr->sockaddr->sa_family)
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "local addresses must have different families");
+        return NGX_CONF_ERROR;
     }
 
     return NGX_CONF_OK;
@@ -7047,24 +7068,15 @@ ngx_http_upstream_bind_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
 
 
 static ngx_int_t
-ngx_http_upstream_set_local(ngx_http_request_t *r, ngx_http_upstream_t *u,
-    ngx_http_upstream_local_t *local)
+ngx_http_upstream_local_addr(ngx_http_request_t *r,
+    ngx_http_upstream_local_addr_t *local, ngx_addr_t **result)
 {
     ngx_int_t    rc;
     ngx_str_t    val;
     ngx_addr_t  *addr;
 
-    if (local == NULL) {
-        u->peer.local = NULL;
-        return NGX_OK;
-    }
-
-#if (NGX_HAVE_TRANSPARENT_PROXY)
-    u->peer.transparent = local->transparent;
-#endif
-
     if (local->value == NULL) {
-        u->peer.local = local->addr;
+        *result = local->addr;
         return NGX_OK;
     }
 
@@ -7073,7 +7085,7 @@ ngx_http_upstream_set_local(ngx_http_request_t *r, ngx_http_upstream_t *u,
     }
 
     if (val.len == 0) {
-        u->peer.local = NULL;
+        *result = NULL;
         return NGX_OK;
     }
 
@@ -7090,12 +7102,61 @@ ngx_http_upstream_set_local(ngx_http_request_t *r, ngx_http_upstream_t *u,
     if (rc != NGX_OK) {
         ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
                       "invalid local address \"%V\"", &val);
-        u->peer.local = NULL;
+        *result = NULL;
         return NGX_OK;
     }
 
     addr->name = val;
-    u->peer.local = addr;
+    *result = addr;
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_upstream_set_local(ngx_http_request_t *r, ngx_http_upstream_t *u,
+    ngx_http_upstream_local_t *local)
+{
+    ngx_addr_t  *first, *second;
+
+    u->peer.local_pair = 0;
+
+    if (local == NULL) {
+        u->peer.local = NULL;
+        return NGX_OK;
+    }
+
+#if (NGX_HAVE_TRANSPARENT_PROXY)
+    u->peer.transparent = local->transparent;
+#endif
+
+    if (local->naddrs == 1) {
+        return ngx_http_upstream_local_addr(r, &local->addrs[0],
+                                            &u->peer.local);
+    }
+
+    if (ngx_http_upstream_local_addr(r, &local->addrs[0], &first) != NGX_OK
+        || ngx_http_upstream_local_addr(r, &local->addrs[1], &second) != NGX_OK)
+    {
+        return NGX_ERROR;
+    }
+
+    if (first == NULL || second == NULL
+        || first->sockaddr->sa_family == second->sockaddr->sa_family)
+    {
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                      "two local addresses of different families required");
+        return NGX_ERROR;
+    }
+
+    u->peer.local = ngx_palloc(r->pool, 2 * sizeof(ngx_addr_t));
+    if (u->peer.local == NULL) {
+        return NGX_ERROR;
+    }
+
+    u->peer.local[0] = *first;
+    u->peer.local[1] = *second;
+    u->peer.local_pair = 1;
 
     return NGX_OK;
 }

@@ -156,6 +156,12 @@ struct ngx_http_upstream_srv_conf_s {
 typedef struct {
     ngx_addr_t                      *addr;
     ngx_http_complex_value_t        *value;
+} ngx_http_upstream_local_addr_t;
+
+
+typedef struct {
+    ngx_http_upstream_local_addr_t   addrs[2];
+    ngx_uint_t                       naddrs;
 #if (NGX_HAVE_TRANSPARENT_PROXY)
     ngx_uint_t                       transparent; /* unsigned  transparent:1; */
 #endif
