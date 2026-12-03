@@ -556,6 +556,11 @@ ngx_http_upstream_init_round_robin_peer(ngx_http_request_t *r,
     ngx_http_upstream_rr_peers_rlock(rrp->peers);
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
+    /* The generation is shared, but each peer group has its own lock. */
+    if (rrp->peers->resolvable && rrp->peers->next) {
+        ngx_http_upstream_rr_peers_rlock(rrp->peers->next);
+    }
+
     rrp->config = rrp->peers->config ? *rrp->peers->config : 0;
 #endif
 
@@ -566,6 +571,12 @@ ngx_http_upstream_init_round_robin_peer(ngx_http_request_t *r,
     }
 
     r->upstream->peer.tries = ngx_http_upstream_tries(rrp->peers);
+
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    if (rrp->peers->resolvable && rrp->peers->next) {
+        ngx_http_upstream_rr_peers_unlock(rrp->peers->next);
+    }
+#endif
 
     ngx_http_upstream_rr_peers_unlock(rrp->peers);
 
