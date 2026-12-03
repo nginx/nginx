@@ -33,6 +33,7 @@ typedef struct {
     ngx_array_t                   *lengths;
     ngx_array_t                   *values;
     ngx_hash_t                     hash;
+    unsigned                       expect_set:1;
 } ngx_http_proxy_headers_t;
 
 
@@ -70,6 +71,7 @@ typedef struct {
     ngx_http_proxy_vars_t          vars;
 
     ngx_flag_t                     redirect;
+    ngx_flag_t                     pass_expect;
 
     ngx_uint_t                     http_version;
 
