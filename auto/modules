@@ -358,6 +358,7 @@ if [ $HTTP = YES ]; then
     fi
 
     if [ $HTTP_GUNZIP = YES ]; then
+        have=NGX_HTTP_GUNZIP . auto/have
         have=NGX_HTTP_GZIP . auto/have
         USE_ZLIB=YES
 
