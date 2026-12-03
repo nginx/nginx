@@ -48,9 +48,13 @@ static void ngx_http_upstream_send_request_handler(ngx_http_request_t *r,
 static void ngx_http_upstream_read_request_handler(ngx_http_request_t *r);
 static void ngx_http_upstream_process_header(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
+static ngx_int_t ngx_http_upstream_process_continue(ngx_http_request_t *r,
+    ngx_http_upstream_t *u);
+static void ngx_http_upstream_reset_header_buffer(ngx_http_request_t *r,
+    ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
-static void ngx_http_upstream_early_hints_writer(ngx_http_request_t *r);
+static void ngx_http_upstream_informational_writer(ngx_http_request_t *r);
 static ngx_int_t ngx_http_upstream_test_next(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_intercept_errors(ngx_http_request_t *r,
@@ -1149,7 +1153,9 @@ ngx_http_upstream_cache_send(ngx_http_request_t *r, ngx_http_upstream_t *u)
         return NGX_ERROR;
     }
 
-    if (rc == NGX_AGAIN || rc == NGX_HTTP_UPSTREAM_EARLY_HINTS) {
+    if (rc == NGX_AGAIN || rc == NGX_HTTP_UPSTREAM_EARLY_HINTS
+        || rc == NGX_HTTP_UPSTREAM_CONTINUE)
+    {
         rc = NGX_HTTP_UPSTREAM_INVALID_HEADER;
     }
 
@@ -2202,6 +2208,24 @@ ngx_http_upstream_send_request(ngx_http_request_t *r, ngx_http_upstream_t *u,
     }
 
     if (rc == NGX_AGAIN) {
+        if (u->expect_continue) {
+            if (r->request_body->received) {
+                /* The client started uploading without waiting for a 100. */
+                if (c->read->timer_set) {
+                    ngx_del_timer(c->read);
+                }
+
+            } else if (r->reading_body && !u->request_body_blocked) {
+                if (r->connection->read->timer_set) {
+                    ngx_del_timer(r->connection->read);
+                }
+
+                if (!c->read->timer_set) {
+                    ngx_add_timer(c->read, u->conf->read_timeout);
+                }
+            }
+        }
+
         if (!c->write->ready || u->request_body_blocked) {
             ngx_add_timer(c->write, u->conf->send_timeout);
 
@@ -2601,6 +2625,14 @@ again:
             continue;
         }
 
+        if (rc == NGX_HTTP_UPSTREAM_CONTINUE) {
+            rc = ngx_http_upstream_process_continue(r, u);
+
+            if (rc == NGX_OK) {
+                goto again;
+            }
+        }
+
         if (rc == NGX_HTTP_UPSTREAM_EARLY_HINTS) {
             rc = ngx_http_upstream_process_early_hints(r, u);
 
@@ -2660,10 +2692,66 @@ done:
 
 
 static ngx_int_t
+ngx_http_upstream_process_continue(ngx_http_request_t *r,
+    ngx_http_upstream_t *u)
+{
+    ngx_buf_t                 *b;
+    ngx_chain_t                out;
+    ngx_connection_t          *c;
+    ngx_http_core_loc_conf_t  *clcf;
+
+    ngx_http_upstream_reset_header_buffer(r, u);
+
+    if (!u->expect_continue || !r->reading_body) {
+        return NGX_OK;
+    }
+
+    u->expect_continue = 0;
+
+    if (u->peer.connection->read->timer_set) {
+        ngx_del_timer(u->peer.connection->read);
+    }
+
+    if (!u->request_body_blocked) {
+        clcf = ngx_http_get_module_loc_conf(r, ngx_http_core_module);
+        ngx_add_timer(r->connection->read, clcf->client_body_timeout);
+    }
+
+    b = ngx_calloc_buf(r->pool);
+    if (b == NULL) {
+        return NGX_ERROR;
+    }
+
+    b->pos = (u_char *) "HTTP/1.1 100 Continue" CRLF CRLF;
+    b->last = b->pos + sizeof("HTTP/1.1 100 Continue" CRLF CRLF) - 1;
+    b->memory = 1;
+    b->flush = 1;
+
+    out.buf = b;
+    out.next = NULL;
+
+    if (ngx_http_write_filter(r, &out) == NGX_ERROR) {
+        return NGX_ERROR;
+    }
+
+    c = r->connection;
+
+    if (c->buffered) {
+        if (ngx_handle_write_event(c->write, 0) != NGX_OK) {
+            return NGX_ERROR;
+        }
+
+        r->write_event_handler = ngx_http_upstream_informational_writer;
+    }
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
 ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
     ngx_http_upstream_t *u)
 {
-    u_char            *p;
     ngx_uint_t         i;
     ngx_list_part_t   *part;
     ngx_table_elt_t   *h, *ho;
@@ -2717,7 +2805,7 @@ ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
                     return NGX_ERROR;
                 }
 
-                r->write_event_handler = ngx_http_upstream_early_hints_writer;
+                r->write_event_handler = ngx_http_upstream_informational_writer;
             }
 
         } else {
@@ -2746,6 +2834,18 @@ ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
         return NGX_ERROR;
     }
 
+    ngx_http_upstream_reset_header_buffer(r, u);
+
+    return NGX_OK;
+}
+
+
+static void
+ngx_http_upstream_reset_header_buffer(ngx_http_request_t *r,
+    ngx_http_upstream_t *u)
+{
+    u_char  *p;
+
     p = u->buffer.pos;
 
     u->buffer.pos = u->buffer.start;
@@ -2759,13 +2859,11 @@ ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
 #endif
 
     u->buffer.last = ngx_movemem(u->buffer.pos, p, u->buffer.last - p);
-
-    return NGX_OK;
 }
 
 
 static void
-ngx_http_upstream_early_hints_writer(ngx_http_request_t *r)
+ngx_http_upstream_informational_writer(ngx_http_request_t *r)
 {
     ngx_connection_t     *c;
     ngx_http_upstream_t  *u;
@@ -2774,9 +2872,9 @@ ngx_http_upstream_early_hints_writer(ngx_http_request_t *r)
     u = r->upstream;
 
     ngx_log_debug0(NGX_LOG_DEBUG_HTTP, c->log, 0,
-                   "http upstream early hints writer");
+                   "http upstream informational response writer");
 
-    c->log->action = "sending early hints to client";
+    c->log->action = "sending informational response to client";
 
     if (ngx_http_write_filter(r, NULL) == NGX_ERROR) {
         ngx_http_upstream_finalize_request(r, u,
