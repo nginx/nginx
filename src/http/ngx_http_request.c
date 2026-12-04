@@ -43,6 +43,7 @@ static void ngx_http_terminate_handler(ngx_http_request_t *r);
 static void ngx_http_finalize_connection(ngx_http_request_t *r);
 static ngx_int_t ngx_http_set_write_handler(ngx_http_request_t *r);
 static void ngx_http_writer(ngx_http_request_t *r);
+static ngx_uint_t ngx_http_writer_sendfile_task_active(ngx_http_request_t *r);
 static void ngx_http_request_finalizer(ngx_http_request_t *r);
 
 static void ngx_http_set_keepalive(ngx_http_request_t *r);
@@ -3133,7 +3134,7 @@ ngx_http_writer(ngx_http_request_t *r)
         return;
     }
 
-    if (wev->delayed || r->aio) {
+    if (wev->delayed || r->aio || ngx_http_writer_sendfile_task_active(r)) {
         ngx_log_debug0(NGX_LOG_DEBUG_HTTP, wev->log, 0,
                        "http writer delayed");
 
@@ -3178,6 +3179,35 @@ ngx_http_writer(ngx_http_request_t *r)
     r->write_event_handler = ngx_http_request_empty_handler;
 
     ngx_http_finalize_request(r, rc);
+}
+
+
+static ngx_uint_t
+ngx_http_writer_sendfile_task_active(ngx_http_request_t *r)
+{
+#if (NGX_THREADS)
+    ngx_connection_t  *c;
+
+    c = r->connection;
+
+#if (NGX_HTTP_V2)
+    if (r->stream) {
+        return 0;
+    }
+#endif
+
+    if (r == r->main
+        && r == c->data
+        && c->sendfile_task
+        && c->sendfile_task->event.active)
+    {
+        ngx_log_debug0(NGX_LOG_DEBUG_HTTP, c->log, 0,
+                       "http writer sendfile thread task active");
+        return 1;
+    }
+#endif
+
+    return 0;
 }
 
 
