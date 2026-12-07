@@ -85,13 +85,21 @@ ngx_time_update(void)
     time_t           sec;
     ngx_uint_t       msec;
     ngx_time_t      *tp;
+#if (NGX_WIN32)
+    ngx_win32_timeval_t  tv;
+#else
     struct timeval   tv;
+#endif
 
     if (!ngx_trylock(&ngx_time_lock)) {
         return;
     }
 
+#if (NGX_WIN32)
+    ngx_win32_gettimeofday(&tv);
+#else
     ngx_gettimeofday(&tv);
+#endif
 
     sec = tv.tv_sec;
     msec = tv.tv_usec / 1000;
