@@ -230,3 +230,7 @@ See our [changelog](https://nginx.org/en/CHANGES) to keep track of updates.
 
 ---
 Additional documentation available at: https://nginx.org/en/docs
+
+## Related MCP server
+
+- [CISA KEV and NVD CVE Vulnerability MCP](https://mcpstamp.com/free-servers/cisa-kev-nvd-cve-vulnerability-mcp/) lets AI agents check known exploited vulnerabilities and NVD CVE records with no API key required.
