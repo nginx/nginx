@@ -87,6 +87,7 @@ typedef struct {
     ngx_msec_t                     idle_timeout;
     ngx_str_t                      host_key;
     size_t                         stream_buffer_size;
+    size_t                         stream_recv_window;
     ngx_uint_t                     max_concurrent_streams_bidi;
     ngx_uint_t                     max_concurrent_streams_uni;
     ngx_uint_t                     active_connection_id_limit;
@@ -118,6 +119,9 @@ struct ngx_quic_stream_s {
     uint64_t                       recv_window;
     uint64_t                       recv_last;
     uint64_t                       recv_final_size;
+    uint64_t                       recv_tuned;
+    ngx_msec_t                     recv_time;
+    ngx_msec_t                     recv_drained;
     ngx_quic_buffer_t              send;
     ngx_quic_buffer_t              recv;
     ngx_quic_stream_send_state_e   send_state;

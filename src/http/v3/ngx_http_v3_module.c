@@ -285,6 +285,11 @@ ngx_http_v3_merge_srv_conf(ngx_conf_t *cf, void *parent, void *child)
     cscf = ngx_http_conf_get_module_srv_conf(cf, ngx_http_core_module);
     conf->quic.handshake_timeout = cscf->client_header_timeout;
 
+    /* the initial stream window is enough to receive request headers */
+
+    conf->quic.stream_recv_window = cscf->large_client_header_buffers.size
+                                    * cscf->large_client_header_buffers.num;
+
     sscf = ngx_http_conf_get_module_srv_conf(cf, ngx_http_ssl_module);
     conf->quic.ssl = &sscf->ssl;
 
