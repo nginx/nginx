@@ -1154,6 +1154,12 @@ ngx_quic_close_stream(ngx_quic_stream_t *qs)
         {
             return NGX_OK;
         }
+
+        /* release connection flow control credit held by unread data */
+
+        if (ngx_quic_update_flow(qs, qs->recv_last) != NGX_OK) {
+            return NGX_ERROR;
+        }
     }
 
     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, pc->log, 0,
