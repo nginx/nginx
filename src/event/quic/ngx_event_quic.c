@@ -267,6 +267,8 @@ ngx_quic_new_connection(ngx_connection_t *c, ngx_quic_conf_t *conf,
 
     ngx_queue_init(&qc->free_frames);
 
+    qc->conf = conf;
+
     ngx_quic_init_rtt(qc);
 
     qc->pto.log = c->log;
@@ -288,8 +290,6 @@ ngx_quic_new_connection(ngx_connection_t *c, ngx_quic_conf_t *conf,
     qc->key_update.log = c->log;
     qc->key_update.data = c;
     qc->key_update.handler = ngx_quic_keys_update;
-
-    qc->conf = conf;
 
     if (ngx_quic_init_transport_params(&qc->tp, conf) != NGX_OK) {
         return NULL;
