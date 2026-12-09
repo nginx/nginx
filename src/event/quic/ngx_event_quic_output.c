@@ -13,7 +13,7 @@
 #define NGX_QUIC_MAX_UDP_SEGMENT_BUF  65487 /* 65K - IPv6 header */
 #define NGX_QUIC_MAX_SEGMENTS            64 /* UDP_MAX_SEGMENTS */
 
-#define NGX_QUIC_RETRY_TOKEN_LIFETIME     3 /* seconds */
+#define NGX_QUIC_RETRY_TOKEN_LIFETIME     3 /* seconds, minimum */
 #define NGX_QUIC_NEW_TOKEN_LIFETIME     600 /* seconds */
 #define NGX_QUIC_RETRY_BUFFER_SIZE      256
     /* 1 flags + 4 version + 3 x (1 + 20) s/o/dcid + itag + token(64) */
@@ -1056,7 +1056,7 @@ ngx_int_t
 ngx_quic_send_retry(ngx_connection_t *c, ngx_quic_conf_t *conf,
     ngx_quic_header_t *inpkt)
 {
-    time_t             expires;
+    time_t             expires, lifetime;
     ssize_t            len;
     ngx_str_t          res, token;
     ngx_quic_header_t  pkt;
@@ -1065,7 +1065,14 @@ ngx_quic_send_retry(ngx_connection_t *c, ngx_quic_conf_t *conf,
     u_char             dcid[NGX_QUIC_SERVER_CID_LEN];
     u_char             tbuf[NGX_QUIC_TOKEN_BUF_SIZE];
 
-    expires = ngx_time() + NGX_QUIC_RETRY_TOKEN_LIFETIME;
+    /*
+     * the token returns after a round trip, so its lifetime follows
+     * the initial RTT: three initial PTOs, each being three initial RTTs
+     */
+
+    lifetime = (uint64_t) 9 * conf->initial_rtt / 1000;
+
+    expires = ngx_time() + ngx_max(lifetime, NGX_QUIC_RETRY_TOKEN_LIFETIME);
 
     token.data = tbuf;
     token.len = NGX_QUIC_TOKEN_BUF_SIZE;
