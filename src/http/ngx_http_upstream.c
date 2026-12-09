@@ -2837,6 +2837,18 @@ ngx_http_upstream_test_next(ngx_http_request_t *r, ngx_http_upstream_t *u)
             return NGX_OK;
         }
 
+        if ((u->conf->next_upstream & un->mask)
+            && un->mask != NGX_HTTP_UPSTREAM_FT_HTTP_403
+            && un->mask != NGX_HTTP_UPSTREAM_FT_HTTP_404)
+        {
+            /*
+             * switching to the next upstream server is not possible,
+             * but the response is still an unsuccessful attempt
+             */
+
+            u->peer_failed = 1;
+        }
+
 #if (NGX_HTTP_CACHE)
 
         if (u->cache_status == NGX_HTTP_CACHE_EXPIRED
@@ -4822,7 +4834,8 @@ ngx_http_upstream_finalize_request(ngx_http_request_t *r,
     u->finalize_request(r, rc);
 
     if (u->peer.free && u->peer.sockaddr) {
-        u->peer.free(&u->peer, u->peer.data, 0);
+        u->peer.free(&u->peer, u->peer.data,
+                     u->peer_failed ? NGX_PEER_FAILED : 0);
         u->peer.sockaddr = NULL;
 
 #if (NGX_HTTP_UPSTREAM_SID)
