@@ -520,6 +520,16 @@ ngx_http_image_read(ngx_http_request_t *r, ngx_chain_t *in)
         b->pos += size;
 
         if (b->last_buf || b->last_in_chain) {
+
+            if (!b->last_buf
+                && r->headers_out.content_length_n != -1
+                && p - ctx->image < r->headers_out.content_length_n)
+            {
+                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                              "image filter: incomplete response");
+                return NGX_ERROR;
+            }
+
             ctx->last = p;
             ctx->length = p - ctx->image;
             ctx->last_buf = b->last_buf;
