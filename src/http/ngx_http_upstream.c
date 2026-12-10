@@ -50,6 +50,7 @@ static void ngx_http_upstream_request_body_write_error(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_connection_t *c);
 static ngx_int_t ngx_http_upstream_stop_request_body(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
+static ngx_uint_t ngx_http_upstream_close_requested(ngx_table_elt_t *h);
 static void ngx_http_upstream_process_header(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
@@ -2785,10 +2786,29 @@ done:
     }
 
     if (u->request_body_write_error
-        && ngx_http_upstream_stop_request_body(r, u) != NGX_OK)
+        || (u->streaming_http1 && r->request_body_no_buffering
+            && !u->request_body_sent
+            && u->headers_in.status_n >= NGX_HTTP_BAD_REQUEST
+            && u->headers_in.status_n < 600
+            && u->headers_in.connection_close
+            && ngx_http_upstream_close_requested(u->headers_in.connection)))
     {
-        ngx_http_upstream_finalize_request(r, u, NGX_HTTP_INTERNAL_SERVER_ERROR);
-        return;
+        if (ngx_http_upstream_stop_request_body(r, u) != NGX_OK) {
+            ngx_http_upstream_finalize_request(r, u,
+                                               NGX_HTTP_INTERNAL_SERVER_ERROR);
+            return;
+        }
+
+        /*
+         * A plain HTTP upstream may wait for EOF before finishing its reply.
+         * A raw FIN on a TLS connection would truncate the TLS stream.
+         */
+        if (!u->request_body_write_error && !u->ssl
+            && ngx_shutdown_socket(c->fd, NGX_WRITE_SHUTDOWN) == -1)
+        {
+            ngx_log_debug1(NGX_LOG_DEBUG_HTTP, c->log, ngx_socket_errno,
+                           "%s failed", ngx_shutdown_socket_n);
+        }
     }
 
     ngx_http_upstream_send_response(r, u);
@@ -5620,6 +5640,36 @@ ngx_http_upstream_process_connection(ngx_http_request_t *r, ngx_table_elt_t *h,
     }
 
     return NGX_OK;
+}
+
+
+static ngx_uint_t
+ngx_http_upstream_close_requested(ngx_table_elt_t *h)
+{
+    u_char  *p, *last, *start, *end;
+
+    for ( /* void */ ; h; h = h->next) {
+        p = h->value.data;
+        last = p + h->value.len;
+
+        while (p < last) {
+            start = p;
+            while (p < last && *p != ',') { p++; }
+            end = p;
+            if (p < last) { p++; }
+
+            while (start < end && (*start == ' ' || *start == '\t')) { start++; }
+            while (end > start && (end[-1] == ' ' || end[-1] == '\t')) { end--; }
+
+            if (end - start == sizeof("close") - 1
+                && ngx_strncasecmp(start, (u_char *) "close", end - start) == 0)
+            {
+                return 1;
+            }
+        }
+    }
+
+    return 0;
 }
 
 
