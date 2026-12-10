@@ -111,6 +111,10 @@ typedef struct iocb  ngx_aiocb_t;
 #include <netinet/udp.h>
 #endif
 
+#if (NGX_HAVE_SO_MEMINFO)
+#include <linux/sock_diag.h>
+#endif
+
 
 #define NGX_LISTEN_BACKLOG        511
 

@@ -281,4 +281,21 @@ ngx_feature_test="socklen_t optlen = sizeof(int);
 . auto/feature
 
 
+# SO_MEMINFO
+
+ngx_feature="SO_MEMINFO"
+ngx_feature_name="NGX_HAVE_SO_MEMINFO"
+ngx_feature_run=no
+ngx_feature_incs="#include <stdint.h>
+                  #include <sys/socket.h>
+                  #include <linux/sock_diag.h>"
+ngx_feature_path=
+ngx_feature_libs=
+ngx_feature_test="uint32_t mem[SK_MEMINFO_VARS];
+                  socklen_t optlen = sizeof(mem);
+                  getsockopt(0, SOL_SOCKET, SO_MEMINFO, mem, &optlen);
+                  (void) mem[SK_MEMINFO_RMEM_ALLOC]"
+. auto/feature
+
+
 CC_AUX_FLAGS="$cc_aux_flags -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64"
