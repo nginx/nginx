@@ -124,6 +124,8 @@ static ngx_int_t ngx_http_proxy_v2_process_control_frame(ngx_http_request_t *r,
     ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b);
 static ngx_int_t ngx_http_proxy_v2_skip_frame(ngx_http_proxy_v2_ctx_t *ctx,
     ngx_buf_t *b);
+static ngx_uint_t ngx_http_proxy_v2_closed_stream_frame(
+    ngx_http_proxy_v2_ctx_t *ctx);
 static ngx_int_t ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
     ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b);
 
@@ -1504,14 +1506,33 @@ ngx_http_proxy_v2_process_header(ngx_http_request_t *r)
             }
 
             if (ctx->id && ctx->stream_id && ctx->stream_id != ctx->id) {
-                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                              "upstream sent frame for unknown stream %ui",
-                              ctx->stream_id);
-                return NGX_HTTP_UPSTREAM_INVALID_HEADER;
+
+                if (!ngx_http_proxy_v2_closed_stream_frame(ctx)) {
+                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                                  "upstream sent frame for unknown stream %ui",
+                                  ctx->stream_id);
+                    return NGX_HTTP_UPSTREAM_INVALID_HEADER;
+                }
+
+                ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                               "http proxy frame type:%d "
+                               "for closed stream %ui ignored",
+                               ctx->type, ctx->stream_id);
             }
         }
 
         /* frame payload */
+
+        if (ctx->id && ctx->stream_id && ctx->stream_id != ctx->id) {
+
+            rc = ngx_http_proxy_v2_skip_frame(ctx, b);
+
+            if (rc == NGX_AGAIN) {
+                return NGX_AGAIN;
+            }
+
+            continue;
+        }
 
         if (!ngx_http_proxy_v2_cached(r)) {
 
@@ -2120,6 +2141,33 @@ ngx_http_proxy_v2_skip_frame(ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b)
 }
 
 
+static ngx_uint_t
+ngx_http_proxy_v2_closed_stream_frame(ngx_http_proxy_v2_ctx_t *ctx)
+{
+    /*
+     * A frame for a stream previously used on this keepalive connection.
+     * RFC 9113, Section 5.1: WINDOW_UPDATE and RST_STREAM frames can be
+     * received for a short period after a stream is closed, and PRIORITY
+     * frames in any stream state; such frames are ignored.
+     */
+
+    if (ctx->stream_id >= ctx->id || (ctx->stream_id & 1) == 0) {
+        return 0;
+    }
+
+    switch (ctx->type) {
+
+    case NGX_HTTP_V2_WINDOW_UPDATE_FRAME:
+    case NGX_HTTP_V2_RST_STREAM_FRAME:
+    case NGX_HTTP_V2_PRIORITY_FRAME:
+        return 1;
+
+    default:
+        return 0;
+    }
+}
+
+
 static ngx_int_t
 ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
     ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b)
@@ -2232,13 +2280,21 @@ ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
             }
 
             if (ctx->stream_id && ctx->stream_id != ctx->id) {
-                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                              "upstream sent frame for unknown stream %ui",
-                              ctx->stream_id);
-                return NGX_ERROR;
+
+                if (!ngx_http_proxy_v2_closed_stream_frame(ctx)) {
+                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                                  "upstream sent frame for unknown stream %ui",
+                                  ctx->stream_id);
+                    return NGX_ERROR;
+                }
+
+                ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                               "http proxy frame type:%d "
+                               "for closed stream %ui ignored",
+                               ctx->type, ctx->stream_id);
             }
 
-            if (ctx->stream_id && ctx->done
+            if (ctx->stream_id == ctx->id && ctx->done
                 && ctx->type != NGX_HTTP_V2_RST_STREAM_FRAME
                 && ctx->type != NGX_HTTP_V2_WINDOW_UPDATE_FRAME)
             {
@@ -2271,6 +2327,17 @@ ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
         }
 
         /* frame payload */
+
+        if (ctx->stream_id && ctx->stream_id != ctx->id) {
+
+            rc = ngx_http_proxy_v2_skip_frame(ctx, b);
+
+            if (rc == NGX_AGAIN) {
+                return NGX_AGAIN;
+            }
+
+            continue;
+        }
 
         if (ctx->type == NGX_HTTP_V2_RST_STREAM_FRAME) {
 
