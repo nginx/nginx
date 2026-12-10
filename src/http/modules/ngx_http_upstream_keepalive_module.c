@@ -201,6 +201,33 @@ ngx_http_upstream_init_keepalive_peer(ngx_http_request_t *r,
 }
 
 
+static ngx_uint_t
+ngx_http_upstream_keepalive_local_matches(ngx_connection_t *c, ngx_addr_t *addr)
+{
+    in_port_t  port;
+
+    if (addr == NULL) {
+        return 1;
+    }
+
+    if (ngx_connection_local_sockaddr(c, NULL, 0) != NGX_OK
+        || addr->sockaddr->sa_family != c->local_sockaddr->sa_family)
+    {
+        return 0;
+    }
+
+    port = ngx_inet_get_port(addr->sockaddr);
+
+    if (port && port != ngx_inet_get_port(c->local_sockaddr)) {
+        return 0;
+    }
+
+    return ngx_inet_wildcard(addr->sockaddr)
+           || ngx_cmp_sockaddr(addr->sockaddr, addr->socklen,
+                               c->local_sockaddr, c->local_socklen, 0) == NGX_OK;
+}
+
+
 static ngx_int_t
 ngx_http_upstream_get_keepalive_peer(ngx_peer_connection_t *pc, void *data)
 {
@@ -208,6 +235,7 @@ ngx_http_upstream_get_keepalive_peer(ngx_peer_connection_t *pc, void *data)
     ngx_http_upstream_keepalive_cache_t      *item;
 
     ngx_int_t          rc;
+    ngx_addr_t        *local;
     ngx_queue_t       *q, *cache;
     ngx_connection_t  *c;
 
@@ -224,6 +252,7 @@ ngx_http_upstream_get_keepalive_peer(ngx_peer_connection_t *pc, void *data)
 
     /* search cache for suitable connection */
 
+    local = ngx_event_connect_local(pc);
     cache = &kp->conf->cache;
 
     for (q = ngx_queue_head(cache);
@@ -239,13 +268,19 @@ ngx_http_upstream_get_keepalive_peer(ngx_peer_connection_t *pc, void *data)
 
         if (ngx_memn2cmp((u_char *) &item->sockaddr, (u_char *) pc->sockaddr,
                          item->socklen, pc->socklen)
-            == 0)
+            != 0)
         {
-            ngx_queue_remove(q);
-            ngx_queue_insert_head(&kp->conf->free, q);
-
-            goto found;
+            continue;
         }
+
+        if (!ngx_http_upstream_keepalive_local_matches(c, local)) {
+            continue;
+        }
+
+        ngx_queue_remove(q);
+        ngx_queue_insert_head(&kp->conf->free, q);
+
+        goto found;
     }
 
     return NGX_OK;
