@@ -965,6 +965,8 @@ ngx_http_proxy_handler(ngx_http_request_t *r)
             || plcf->http_version == NGX_HTTP_VERSION_11))
     {
         r->request_body_no_buffering = 1;
+        u->streaming_http1 = (r == r->main
+                              && r->http_version <= NGX_HTTP_VERSION_20);
     }
 
     rc = ngx_http_read_client_request_body(r, ngx_http_upstream_init);
@@ -1824,6 +1826,10 @@ ngx_http_proxy_process_status_line(ngx_http_request_t *r)
     }
 
     if (rc == NGX_ERROR) {
+        if (u->request_body_write_error) {
+            return NGX_HTTP_UPSTREAM_INVALID_HEADER;
+        }
+
         u->buffer.pos = ctx->status.line_start;
 
 #if (NGX_HTTP_CACHE)
@@ -2023,6 +2029,21 @@ ngx_http_proxy_process_header(ngx_http_request_t *r)
 
             if (u->headers_in.chunked) {
                 u->headers_in.content_length_n = -1;
+            }
+
+            if (u->request_body_write_error
+#if (NGX_HTTP_CACHE)
+                && !r->cached
+#endif
+                && (u->headers_in.status_n < NGX_HTTP_OK
+                    || u->headers_in.status_n >= 600
+                    || (!ctx->head
+                        && u->headers_in.status_n != NGX_HTTP_NO_CONTENT
+                        && u->headers_in.status_n != NGX_HTTP_NOT_MODIFIED
+                        && !u->headers_in.chunked
+                        && u->headers_in.content_length_n < 0)))
+            {
+                return NGX_HTTP_UPSTREAM_INVALID_HEADER;
             }
 
             /*

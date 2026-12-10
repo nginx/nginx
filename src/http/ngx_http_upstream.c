@@ -46,6 +46,10 @@ static ngx_int_t ngx_http_upstream_send_request_body(ngx_http_request_t *r,
 static void ngx_http_upstream_send_request_handler(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static void ngx_http_upstream_read_request_handler(ngx_http_request_t *r);
+static void ngx_http_upstream_request_body_write_error(ngx_http_request_t *r,
+    ngx_http_upstream_t *u, ngx_connection_t *c);
+static ngx_int_t ngx_http_upstream_stop_request_body(ngx_http_request_t *r,
+    ngx_http_upstream_t *u);
 static void ngx_http_upstream_process_header(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_process_early_hints(ngx_http_request_t *r,
@@ -1731,6 +1735,7 @@ ngx_http_upstream_connect(ngx_http_request_t *r, ngx_http_upstream_t *u)
     u->request_sent = 0;
     u->request_body_sent = 0;
     u->request_body_blocked = 0;
+    u->request_body_write_error = 0;
     u->response_received = 0;
 
     if (rc == NGX_AGAIN) {
@@ -2193,7 +2198,7 @@ ngx_http_upstream_send_request(ngx_http_request_t *r, ngx_http_upstream_t *u,
     rc = ngx_http_upstream_send_request_body(r, u, do_write);
 
     if (rc == NGX_ERROR) {
-        ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
+        ngx_http_upstream_request_body_write_error(r, u, c);
         return;
     }
 
@@ -2465,8 +2470,96 @@ ngx_http_upstream_read_request_handler(ngx_http_request_t *r)
 
 
 static void
+ngx_http_upstream_request_body_write_error(ngx_http_request_t *r,
+    ngx_http_upstream_t *u, ngx_connection_t *c)
+{
+    /* A fatal TLS write precludes further reads on the TLS connection. */
+    if (!u->streaming_http1 || !r->request_body_no_buffering
+        || u->request_body_sent || u->ssl || u->upgrade
+        || !c->write->error || c->sent == 0)
+    {
+        goto failed;
+    }
+
+    if (u->header_sent) {
+        if ((u->headers_in.chunked || u->headers_in.content_length_n >= 0)
+            && ngx_http_upstream_stop_request_body(r, u) == NGX_OK)
+        {
+            u->request_body_write_error = 1;
+            return;
+        }
+
+        goto failed;
+    }
+
+#if (NGX_HAVE_FIONREAD)
+    /* The request write can fail before the response read event runs. */
+    if (!u->peer.cached && !c->read->timedout
+        && u->read_event_handler == ngx_http_upstream_process_header
+        && ngx_socket_nread(c->fd, &c->read->available) == 0
+        && c->read->available > 0)
+    {
+        c->read->ready = 1;
+        u->request_body_write_error = 1;
+        ngx_http_upstream_process_header(r, u);
+        return;
+    }
+#endif
+
+failed:
+
+    ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
+}
+
+
+static ngx_int_t
+ngx_http_upstream_stop_request_body(ngx_http_request_t *r,
+    ngx_http_upstream_t *u)
+{
+    ngx_connection_t  *c;
+
+    c = u->peer.connection;
+
+    if ((ngx_event_flags & NGX_USE_LEVEL_EVENT) && c->write->active
+        && ngx_del_event(c->write, NGX_WRITE_EVENT, NGX_LEVEL_EVENT) != NGX_OK)
+    {
+        return NGX_ERROR;
+    }
+
+    u->write_event_handler = ngx_http_upstream_dummy_handler;
+
+    if (c->write->timer_set) {
+        ngx_del_timer(c->write);
+    }
+
+    if (r->read_event_handler == ngx_http_upstream_read_request_handler) {
+        r->read_event_handler = ngx_http_block_reading;
+
+        if (r->connection->read->timer_set) {
+            ngx_del_timer(r->connection->read);
+        }
+    }
+
+    if (r->reading_body) {
+#if (NGX_HTTP_V2)
+        if (r->stream) {
+            r->stream->skip_data = 1;
+            return NGX_OK;
+        }
+#endif
+
+        r->keepalive = 0;
+        r->lingering_close = 1;
+    }
+
+    return NGX_OK;
+}
+
+
+static void
 ngx_http_upstream_process_header(ngx_http_request_t *r, ngx_http_upstream_t *u)
 {
+    size_t             size, available;
     ssize_t            n;
     ngx_int_t          rc;
     ngx_connection_t  *c;
@@ -2535,11 +2628,32 @@ ngx_http_upstream_process_header(ngx_http_request_t *r, ngx_http_upstream_t *u)
         goto done;
     }
 
-    for ( ;; ) {
+    available = u->conf->buffer_size;
+    if (u->request_body_write_error) {
+        available = ngx_min(available, (size_t) c->read->available);
+    }
 
-        n = c->recv(c, u->buffer.last, u->buffer.end - u->buffer.last);
+    for ( ;; ) {
+        size = u->buffer.end - u->buffer.last;
+
+        if (u->request_body_write_error) {
+            /* Bound the whole read attempt, including any early hints. */
+            if (available == 0) {
+                ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
+                return;
+            }
+
+            size = ngx_min(size, available);
+        }
+
+        n = c->recv(c, u->buffer.last, size);
 
         if (n == NGX_AGAIN) {
+            if (u->request_body_write_error) {
+                ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
+                return;
+            }
+
 #if 0
             ngx_add_timer(rev, u->read_timeout);
 #endif
@@ -2574,6 +2688,10 @@ ngx_http_upstream_process_header(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
         u->state->bytes_received += n;
 
+        if (u->request_body_write_error) {
+            available -= n;
+        }
+
         u->buffer.last += n;
 
 #if 0
@@ -2594,8 +2712,9 @@ again:
                 ngx_log_error(NGX_LOG_ERR, c->log, 0,
                               "upstream sent too big header");
 
-                ngx_http_upstream_next(r, u,
-                                       NGX_HTTP_UPSTREAM_FT_INVALID_HEADER);
+                ngx_http_upstream_next(r, u, u->request_body_write_error
+                                            ? NGX_HTTP_UPSTREAM_FT_ERROR
+                                            : NGX_HTTP_UPSTREAM_FT_INVALID_HEADER);
                 return;
             }
 
@@ -2616,7 +2735,9 @@ again:
 done:
 
     if (rc == NGX_HTTP_UPSTREAM_INVALID_HEADER) {
-        ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_INVALID_HEADER);
+        ngx_http_upstream_next(r, u, u->request_body_write_error
+                                     ? NGX_HTTP_UPSTREAM_FT_ERROR
+                                     : NGX_HTTP_UPSTREAM_FT_INVALID_HEADER);
         return;
     }
 
@@ -2627,6 +2748,13 @@ done:
     }
 
     /* rc == NGX_OK */
+
+    if (u->request_body_write_error && u->headers_in.x_accel_redirect
+        && !(u->conf->ignore_headers & NGX_HTTP_UPSTREAM_IGN_XA_REDIRECT))
+    {
+        ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
+        return;
+    }
 
     u->state->header_time = ngx_current_msec - u->start_time;
 
@@ -2653,6 +2781,13 @@ done:
 
     if (rc == NGX_ERROR) {
         ngx_http_upstream_finalize_request(r, u, NGX_ERROR);
+        return;
+    }
+
+    if (u->request_body_write_error
+        && ngx_http_upstream_stop_request_body(r, u) != NGX_OK)
+    {
+        ngx_http_upstream_finalize_request(r, u, NGX_HTTP_INTERNAL_SERVER_ERROR);
         return;
     }
 
@@ -4822,7 +4957,8 @@ ngx_http_upstream_finalize_request(ngx_http_request_t *r,
     u->finalize_request(r, rc);
 
     if (u->peer.free && u->peer.sockaddr) {
-        u->peer.free(&u->peer, u->peer.data, 0);
+        u->peer.free(&u->peer, u->peer.data,
+                     u->request_body_write_error ? NGX_PEER_FAILED : 0);
         u->peer.sockaddr = NULL;
 
 #if (NGX_HTTP_UPSTREAM_SID)
