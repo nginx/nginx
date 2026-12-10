@@ -6228,6 +6228,62 @@ ngx_ssl_get_ech_outer_server_name(ngx_connection_t *c, ngx_pool_t *pool,
 
 
 ngx_int_t
+ngx_ssl_get_der_base64_certificate(ngx_connection_t *c, ngx_pool_t *pool,
+    ngx_str_t *s)
+{
+    int         len;
+    ngx_str_t   der;
+    u_char     *p;
+    X509       *cert;
+
+    s->len = 0;
+
+    cert = SSL_get_peer_certificate(c->ssl->connection);
+    if (cert == NULL) {
+        return NGX_OK;
+    }
+
+    len = i2d_X509(cert, NULL);
+    if (len <= 0) {
+        ngx_ssl_error(NGX_LOG_ALERT, c->log, 0, "i2d_X509(NULL) failed");
+        goto failed;
+    }
+
+    der.data = ngx_pnalloc(pool, len);
+    if (der.data == NULL) {
+        goto failed;
+    }
+
+    p = der.data;
+
+    len = i2d_X509(cert, &p);
+    if (len <= 0) {
+        ngx_ssl_error(NGX_LOG_ALERT, c->log, 0, "i2d_X509() failed");
+        goto failed;
+    }
+
+    der.len = len;
+
+    s->data = ngx_pnalloc(pool, ngx_base64_encoded_length(len));
+    if (s->data == NULL) {
+        goto failed;
+    }
+
+    ngx_encode_base64(s, &der);
+
+    X509_free(cert);
+
+    return NGX_OK;
+
+failed:
+
+    X509_free(cert);
+
+    return NGX_ERROR;
+}
+
+
+ngx_int_t
 ngx_ssl_get_raw_certificate(ngx_connection_t *c, ngx_pool_t *pool, ngx_str_t *s)
 {
     size_t   len;
