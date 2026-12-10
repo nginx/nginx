@@ -4,6 +4,9 @@
 
 use 5.006001;
 use ExtUtils::MakeMaker;
+use File::Spec;
+
+my $srcdir = File::Spec->abs2rel($ENV{NGX_SRCDIR});
 
 WriteMakefile(
     NAME              => 'nginx',
@@ -19,12 +22,12 @@ WriteMakefile(
     LDDLFLAGS         => "$ENV{NGX_PM_LDFLAGS}",
 
     INC               => join(" ", map {
-                             m#^/# ? "-I $_" : "-I ../../../../../$_"
+                             m#^/# ? "-I $_" : "-I $srcdir/$_"
                          } (split /\s+/, $ENV{NGX_INCS})),
 
     depend => {
         'nginx.c'     => join(" ", map {
-                             m#^/# ? $_ : "../../../../../$_"
+                             m#^/# ? $_ : "$srcdir/$_"
                          } (split(/\s+/, $ENV{NGX_DEPS}),
                             "src/http/modules/perl/ngx_http_perl_module.h"))
     },
