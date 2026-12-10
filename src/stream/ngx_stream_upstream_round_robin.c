@@ -628,7 +628,9 @@ ngx_stream_upstream_get_round_robin_peer(ngx_peer_connection_t *pc, void *data)
 
 #if (NGX_STREAM_UPSTREAM_ZONE)
     if (peers->config && rrp->config != *peers->config) {
-        goto busy;
+        if (ngx_stream_upstream_rr_peers_resync(rrp) != NGX_OK) {
+            goto busy;
+        }
     }
 #endif
 
@@ -707,6 +709,40 @@ busy:
 
     return NGX_BUSY;
 }
+
+
+#if (NGX_STREAM_UPSTREAM_ZONE)
+
+ngx_int_t
+ngx_stream_upstream_rr_peers_resync(ngx_stream_upstream_rr_peer_data_t *rrp)
+{
+    ngx_stream_upstream_rr_peers_t  *peers;
+
+    /*
+     * The resolver added or removed peers after the session picked its
+     * peer list, so the "tried" bitmap, which is indexed by position, no
+     * longer matches.  Start over with an empty bitmap instead of failing
+     * the session, as long as the current peers fit into the inline one;
+     * the number of tries still bounds the session, and peers that already
+     * failed are skipped through max_fails as usual.
+     */
+
+    peers = rrp->peers;
+
+    if (rrp->tried != &rrp->data
+        || peers->number > 8 * sizeof(uintptr_t)
+        || (peers->next && peers->next->number > 8 * sizeof(uintptr_t)))
+    {
+        return NGX_BUSY;
+    }
+
+    rrp->data = 0;
+    rrp->config = *peers->config;
+
+    return NGX_OK;
+}
+
+#endif
 
 
 static ngx_stream_upstream_rr_peer_t *
