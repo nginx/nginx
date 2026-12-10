@@ -326,7 +326,9 @@ ngx_http_image_body_filter(ngx_http_request_t *r, ngx_chain_t *in)
                 out.buf = ngx_http_image_json(r, NULL);
 
                 if (out.buf) {
-                    out.buf->last_buf = 1;
+                    out.buf->last_buf = (r == r->main) ? 1 : 0;
+                    out.buf->last_in_chain = 1;
+                    out.buf->flush = 1;
                     out.next = NULL;
                     ctx->phase = NGX_HTTP_IMAGE_DONE;
 
