@@ -100,7 +100,11 @@ struct ngx_http_upstream_rr_peer_s {
     ngx_uint_t                      inflight_reqs;
 #endif
 
-    NGX_COMPAT_BEGIN(7)
+#if (NGX_HTTP_UPSTREAM_ZONE || NGX_COMPAT)
+    uint64_t                        id;
+#endif
+
+    NGX_COMPAT_BEGIN(6)
     NGX_COMPAT_END
 };
 
@@ -121,6 +125,9 @@ struct ngx_http_upstream_rr_peers_s {
 
     unsigned                        single:1;
     unsigned                        weighted:1;
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    unsigned                        resolvable:1;
+#endif
 
     ngx_str_t                      *name;
 
@@ -265,6 +272,12 @@ void ngx_http_upstream_free_round_robin_peer(ngx_peer_connection_t *pc,
     void *data, ngx_uint_t state);
 void ngx_http_upstream_free_round_robin_peer_locked(ngx_peer_connection_t *pc,
     void *data, ngx_uint_t state);
+
+void ngx_http_upstream_rr_backup(ngx_http_upstream_rr_peer_data_t *rrp);
+
+#if (NGX_HTTP_UPSTREAM_ZONE)
+ngx_int_t ngx_http_upstream_rebuild_tried(ngx_http_upstream_rr_peer_data_t *rrp);
+#endif
 
 #if (NGX_HTTP_SSL)
 ngx_int_t
