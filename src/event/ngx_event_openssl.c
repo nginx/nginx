@@ -4135,6 +4135,9 @@ ngx_ssl_connection_error(ngx_connection_t *c, int sslerr, ngx_err_t err,
 #ifdef SSL_R_BAD_ECPOINT
             || n == SSL_R_BAD_ECPOINT                                /*  306 */
 #endif
+#ifdef SSL_R_MISSING_PSK_KEX_MODES_EXTENSION
+            || n == SSL_R_MISSING_PSK_KEX_MODES_EXTENSION            /*  310 */
+#endif
 #ifdef SSL_R_RECORD_LAYER_FAILURE
             || n == SSL_R_RECORD_LAYER_FAILURE                       /*  313 */
 #endif
