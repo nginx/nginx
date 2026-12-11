@@ -386,6 +386,15 @@ ngx_http_copy_thread_event_handler(ngx_event_t *ev)
         c->write->handler(c->write);
 
     } else {
+        if (r != c->data) {
+            /*
+             * wake up the active request, which might have called
+             * sendfile() in threads with a file buffer of this request
+             */
+
+            ngx_post_event(c->write, &ngx_posted_events);
+        }
+
         r->write_event_handler(r);
         ngx_http_run_posted_requests(c);
     }
