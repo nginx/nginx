@@ -387,6 +387,16 @@ ngx_http_copy_thread_event_handler(ngx_event_t *ev)
 
     } else {
         r->write_event_handler(r);
+
+        if (c->data && c->data != r) {
+            /*
+             * the task completion belongs to a request which is not
+             * active, e.g. a subrequest was activated while it ran:
+             * wake the active request so that it can resume output
+             */
+            ngx_post_event(c->write, &ngx_posted_next_events);
+        }
+
         ngx_http_run_posted_requests(c);
     }
 }
