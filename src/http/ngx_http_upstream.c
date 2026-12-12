@@ -5116,8 +5116,9 @@ ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
 
 #if (NGX_HTTP_CACHE)
     {
-    u_char     *p, *start, *last;
-    ngx_int_t   n;
+    u_char           *p, *start, *last;
+    ngx_int_t         n;
+    ngx_table_elt_t  *prev;
 
     if (u->conf->ignore_headers & NGX_HTTP_UPSTREAM_IGN_CACHE_CONTROL) {
         return NGX_OK;
@@ -5146,6 +5147,20 @@ ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
     offset = 9;
 
     if (p == NULL) {
+
+        /* "s-maxage" in a previous header line overrides "max-age" */
+
+        for (prev = u->headers_in.cache_control; prev != h; prev = prev->next)
+        {
+            if (ngx_strlcasestrn(prev->value.data,
+                                 prev->value.data + prev->value.len,
+                                 (u_char *) "s-maxage=", 9 - 1)
+                != NULL)
+            {
+                goto extensions;
+            }
+        }
+
         p = ngx_strlcasestrn(start, last, (u_char *) "max-age=", 8 - 1);
         offset = 8;
     }
