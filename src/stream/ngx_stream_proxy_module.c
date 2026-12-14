@@ -109,6 +109,8 @@ static char *ngx_stream_proxy_ssl_conf_command_check(ngx_conf_t *cf, void *post,
 static void ngx_stream_proxy_ssl_init_connection(ngx_stream_session_t *s);
 static void ngx_stream_proxy_ssl_handshake(ngx_connection_t *pc);
 static void ngx_stream_proxy_ssl_save_session(ngx_connection_t *c);
+static void ngx_stream_proxy_ssl_save_state(ngx_stream_session_t *s,
+    ngx_connection_t *pc);
 static ngx_int_t ngx_stream_proxy_ssl_name(ngx_stream_session_t *s);
 static ngx_int_t ngx_stream_proxy_ssl_alpn(ngx_stream_session_t *s);
 static ngx_int_t ngx_stream_proxy_ssl_certificate(ngx_stream_session_t *s);
@@ -1374,6 +1376,8 @@ ngx_stream_proxy_ssl_handshake(ngx_connection_t *pc)
 
     if (pc->ssl->handshaked) {
 
+        ngx_stream_proxy_ssl_save_state(s, pc);
+
         if (pscf->ssl_verify) {
             rc = SSL_get_verify_result(pc->ssl->connection);
 
@@ -1419,6 +1423,42 @@ ngx_stream_proxy_ssl_save_session(ngx_connection_t *c)
     u = s->upstream;
 
     u->peer.save_session(&u->peer, u->peer.data);
+}
+
+
+static void
+ngx_stream_proxy_ssl_save_state(ngx_stream_session_t *s, ngx_connection_t *pc)
+{
+    ngx_str_t                         val;
+    ngx_pool_t                       *pool;
+    ngx_stream_upstream_t            *u;
+    ngx_stream_upstream_ssl_state_t  *sst;
+
+    u = s->upstream;
+    pool = s->connection->pool;
+
+    sst = ngx_pcalloc(pool, sizeof(ngx_stream_upstream_ssl_state_t));
+    if (sst == NULL) {
+        return;
+    }
+
+    (void) ngx_ssl_get_cipher_name(pc, pool, &sst->cipher);
+    sst->cipher.len = ngx_strlen(sst->cipher.data);
+
+    (void) ngx_ssl_get_protocol(pc, pool, &sst->protocol);
+    sst->protocol.len = ngx_strlen(sst->protocol.data);
+
+    if (ngx_ssl_get_curve(pc, pool, &val) == NGX_OK && val.len) {
+        sst->curve = val;
+    }
+
+    /* the upstream server is our peer */
+
+    if (ngx_ssl_get_client_sigalg(pc, pool, &val) == NGX_OK && val.len) {
+        sst->sigalg = val;
+    }
+
+    u->state->ssl_state = sst;
 }
 
 
