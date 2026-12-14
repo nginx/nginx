@@ -1781,14 +1781,6 @@ ngx_quic_parse_transport_params(u_char *p, u_char *end, ngx_quic_tp_t *tp,
         p += len;
     }
 
-    if (p != end) {
-        ngx_log_error(NGX_LOG_INFO, log, 0,
-                      "quic trailing garbage in"
-                      " transport parameters: bytes:%ui",
-                      end - p);
-        return NGX_ERROR;
-    }
-
     ngx_log_debug0(NGX_LOG_DEBUG_EVENT, log, 0,
                    "quic transport parameters parsed ok");
 
