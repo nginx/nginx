@@ -4719,7 +4719,11 @@ ngx_http_core_root(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         clcf->root.len--;
     }
 
-    if (clcf->root.data[0] != '$') {
+    /* "root /" is stripped to an empty string, keep it absolute */
+
+    if (clcf->root.data[0] != '$'
+        && !(clcf->root.len == 0 && value[1].len == 1))
+    {
         if (ngx_conf_full_name(cf->cycle, &clcf->root, 0) != NGX_OK) {
             return NGX_CONF_ERROR;
         }
