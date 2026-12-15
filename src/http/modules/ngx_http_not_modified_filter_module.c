@@ -115,7 +115,7 @@ ngx_http_test_if_unmodified(ngx_http_request_t *r)
     time_t  iums;
 
     if (r->headers_out.last_modified_time == (time_t) -1) {
-        return 0;
+        return 1;
     }
 
     iums = ngx_parse_http_time(r->headers_in.if_unmodified_since->value.data,
@@ -123,6 +123,10 @@ ngx_http_test_if_unmodified(ngx_http_request_t *r)
 
     ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                  "http iums:%T lm:%T", iums, r->headers_out.last_modified_time);
+
+    if (iums == NGX_ERROR) {
+        return 1;
+    }
 
     if (iums >= r->headers_out.last_modified_time) {
         return 1;
