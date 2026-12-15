@@ -126,7 +126,12 @@ ngx_http_upstream_get_least_conn_peer(ngx_peer_connection_t *pc, void *data)
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
     if (peers->config && rrp->config != *peers->config) {
-        goto busy;
+        rc = ngx_http_upstream_rebuild_tried(rrp);
+        if (rc != NGX_OK) {
+            pc->name = peers->name;
+            ngx_http_upstream_rr_peers_unlock(peers);
+            return rc;
+        }
     }
 #endif
 
@@ -283,14 +288,7 @@ failed:
         ngx_log_debug0(NGX_LOG_DEBUG_HTTP, pc->log, 0,
                        "get least conn peer, backup servers");
 
-        rrp->peers = peers->next;
-
-        n = (rrp->peers->number + (8 * sizeof(uintptr_t) - 1))
-                / (8 * sizeof(uintptr_t));
-
-        for (i = 0; i < n; i++) {
-            rrp->tried[i] = 0;
-        }
+        ngx_http_upstream_rr_backup(rrp);
 
         ngx_http_upstream_rr_peers_unlock(peers);
 
@@ -302,10 +300,6 @@ failed:
 
         ngx_http_upstream_rr_peers_wlock(peers);
     }
-
-#if (NGX_HTTP_UPSTREAM_ZONE)
-busy:
-#endif
 
     ngx_http_upstream_rr_peers_unlock(peers);
 

@@ -53,13 +53,15 @@ static ngx_int_t ngx_http_upstream_get_hash_peer(ngx_peer_connection_t *pc,
 static ngx_int_t ngx_http_upstream_init_chash(ngx_conf_t *cf,
     ngx_http_upstream_srv_conf_t *us);
 static ngx_int_t ngx_http_upstream_update_chash(ngx_pool_t *pool,
-    ngx_http_upstream_srv_conf_t *us);
+    ngx_http_upstream_hash_srv_conf_t *hcf, ngx_http_upstream_rr_peers_t *peers);
 static int ngx_libc_cdecl
     ngx_http_upstream_chash_cmp_points(const void *one, const void *two);
 static ngx_uint_t ngx_http_upstream_find_chash_point(
     ngx_http_upstream_chash_points_t *points, uint32_t hash);
 static ngx_int_t ngx_http_upstream_init_chash_peer(ngx_http_request_t *r,
     ngx_http_upstream_srv_conf_t *us);
+static ngx_int_t ngx_http_upstream_set_chash_point(
+    ngx_http_upstream_hash_peer_data_t *hp, uint32_t hash);
 static ngx_int_t ngx_http_upstream_get_chash_peer(ngx_peer_connection_t *pc,
     void *data);
 
@@ -317,6 +319,8 @@ found:
 static ngx_int_t
 ngx_http_upstream_init_chash(ngx_conf_t *cf, ngx_http_upstream_srv_conf_t *us)
 {
+    ngx_http_upstream_hash_srv_conf_t  *hcf;
+
     if (ngx_http_upstream_init_round_robin(cf, us) != NGX_OK) {
         return NGX_ERROR;
     }
@@ -329,13 +333,15 @@ ngx_http_upstream_init_chash(ngx_conf_t *cf, ngx_http_upstream_srv_conf_t *us)
     }
 #endif
 
-    return ngx_http_upstream_update_chash(cf->pool, us);
+    hcf = ngx_http_conf_upstream_srv_conf(us, ngx_http_upstream_hash_module);
+
+    return ngx_http_upstream_update_chash(cf->pool, hcf, us->peer.data);
 }
 
 
 static ngx_int_t
 ngx_http_upstream_update_chash(ngx_pool_t *pool,
-    ngx_http_upstream_srv_conf_t *us)
+    ngx_http_upstream_hash_srv_conf_t *hcf, ngx_http_upstream_rr_peers_t *peers)
 {
     u_char                             *host, *port, c;
     size_t                              host_len, port_len, size;
@@ -343,22 +349,17 @@ ngx_http_upstream_update_chash(ngx_pool_t *pool,
     ngx_str_t                          *server;
     ngx_uint_t                          npoints, i, j;
     ngx_http_upstream_rr_peer_t        *peer;
-    ngx_http_upstream_rr_peers_t       *peers;
     ngx_http_upstream_chash_points_t   *points;
-    ngx_http_upstream_hash_srv_conf_t  *hcf;
     union {
         uint32_t                        value;
         u_char                          byte[4];
     } prev_hash;
-
-    hcf = ngx_http_conf_upstream_srv_conf(us, ngx_http_upstream_hash_module);
 
     if (hcf->points) {
         ngx_free(hcf->points);
         hcf->points = NULL;
     }
 
-    peers = us->peer.data;
     npoints = peers->total_weight * 160;
 
     size = sizeof(ngx_http_upstream_chash_points_t)
@@ -523,7 +524,7 @@ ngx_http_upstream_init_chash_peer(ngx_http_request_t *r,
     ngx_http_upstream_srv_conf_t *us)
 {
     uint32_t                             hash;
-    ngx_http_upstream_hash_srv_conf_t   *hcf;
+    ngx_int_t                            rc;
     ngx_http_upstream_hash_peer_data_t  *hp;
 
     if (ngx_http_upstream_init_hash_peer(r, us) != NGX_OK) {
@@ -533,30 +534,44 @@ ngx_http_upstream_init_chash_peer(ngx_http_request_t *r,
     r->upstream->peer.get = ngx_http_upstream_get_chash_peer;
 
     hp = r->upstream->peer.data;
-    hcf = ngx_http_conf_upstream_srv_conf(us, ngx_http_upstream_hash_module);
-
     hash = ngx_crc32_long(hp->key.data, hp->key.len);
 
     ngx_http_upstream_rr_peers_rlock(hp->rrp.peers);
+    rc = ngx_http_upstream_set_chash_point(hp, hash);
+    ngx_http_upstream_rr_peers_unlock(hp->rrp.peers);
+
+    return rc;
+}
+
+
+static ngx_int_t
+ngx_http_upstream_set_chash_point(ngx_http_upstream_hash_peer_data_t *hp,
+    uint32_t hash)
+{
+    ngx_http_upstream_hash_srv_conf_t  *hcf;
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    ngx_http_upstream_rr_peers_t       *peers;
+#endif
+
+    hcf = hp->conf;
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
-    if (hp->rrp.peers->config
-        && (hcf->points == NULL || hcf->config != *hp->rrp.peers->config))
+    peers = hp->rrp.peers;
+
+    if (peers->config
+        && (hcf->points == NULL || hcf->config != *peers->config))
     {
-        if (ngx_http_upstream_update_chash(NULL, us) != NGX_OK) {
-            ngx_http_upstream_rr_peers_unlock(hp->rrp.peers);
+        if (ngx_http_upstream_update_chash(NULL, hcf, peers) != NGX_OK) {
             return NGX_ERROR;
         }
 
-        hcf->config = *hp->rrp.peers->config;
+        hcf->config = *peers->config;
     }
 #endif
 
     if (hcf->points->number) {
         hp->hash = ngx_http_upstream_find_chash_point(hcf->points, hash);
     }
-
-    ngx_http_upstream_rr_peers_unlock(hp->rrp.peers);
 
     return NGX_OK;
 }
@@ -571,6 +586,10 @@ ngx_http_upstream_get_chash_peer(ngx_peer_connection_t *pc, void *data)
     intptr_t                            m;
     ngx_str_t                          *server;
     ngx_int_t                           total;
+#if (NGX_HTTP_UPSTREAM_ZONE)
+    uint32_t                            hash;
+    ngx_int_t                           rc;
+#endif
     ngx_uint_t                          i, n, best_i;
     ngx_http_upstream_rr_peer_t        *peer, *best;
     ngx_http_upstream_chash_point_t    *point;
@@ -598,9 +617,21 @@ ngx_http_upstream_get_chash_peer(ngx_peer_connection_t *pc, void *data)
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
     if (hp->rrp.peers->config && hp->rrp.config != *hp->rrp.peers->config) {
-        pc->name = hp->rrp.peers->name;
-        ngx_http_upstream_rr_peers_unlock(hp->rrp.peers);
-        return NGX_BUSY;
+        rc = ngx_http_upstream_rebuild_tried(&hp->rrp);
+        if (rc != NGX_OK) {
+            pc->name = hp->rrp.peers->name;
+            ngx_http_upstream_rr_peers_unlock(hp->rrp.peers);
+            return rc;
+        }
+
+        hash = ngx_crc32_long(hp->key.data, hp->key.len);
+
+        if (ngx_http_upstream_set_chash_point(hp, hash) != NGX_OK) {
+            ngx_http_upstream_rr_peers_unlock(hp->rrp.peers);
+            return NGX_ERROR;
+        }
+
+        hp->rrp.config = *hp->rrp.peers->config;
     }
 #endif
 

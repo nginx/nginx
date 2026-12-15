@@ -72,7 +72,11 @@ typedef struct {
 
     ngx_str_t                       *peer;
 
-    NGX_COMPAT_BEGIN(2)
+#if (NGX_HTTP_UPSTREAM_ZONE || NGX_COMPAT)
+    uint64_t                         peer_id;
+#endif
+
+    NGX_COMPAT_BEGIN(1)
     NGX_COMPAT_END
 } ngx_http_upstream_state_t;
 
