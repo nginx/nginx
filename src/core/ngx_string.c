@@ -461,7 +461,7 @@ ngx_vslprintf(u_char *buf, u_char *last, const char *fmt, va_list args)
             if (sign) {
                 if (i64 < 0) {
                     *buf++ = '-';
-                    ui64 = (uint64_t) -i64;
+                    ui64 = 0 - (uint64_t) i64;
 
                 } else {
                     ui64 = (uint64_t) i64;
