@@ -35,6 +35,8 @@ typedef struct {
 static ngx_int_t ngx_http_dav_handler(ngx_http_request_t *r);
 
 static void ngx_http_dav_put_handler(ngx_http_request_t *r);
+static ngx_int_t ngx_http_dav_test_put_preconditions(ngx_http_request_t *r,
+    ngx_file_info_t *fi, ngx_uint_t exists);
 
 static ngx_int_t ngx_http_dav_delete_handler(ngx_http_request_t *r);
 static ngx_int_t ngx_http_dav_delete_path(ngx_http_request_t *r,
@@ -210,8 +212,9 @@ ngx_http_dav_put_handler(ngx_http_request_t *r)
 {
     size_t                    root;
     time_t                    date;
+    ngx_int_t                 rc;
     ngx_str_t                *temp, path;
-    ngx_uint_t                status;
+    ngx_uint_t                status, exists;
     ngx_file_info_t           fi;
     ngx_ext_rename_file_t     ext;
     ngx_http_dav_loc_conf_t  *dlcf;
@@ -244,9 +247,11 @@ ngx_http_dav_put_handler(ngx_http_request_t *r)
 
     if (ngx_file_info(path.data, &fi) == NGX_FILE_ERROR) {
         status = NGX_HTTP_CREATED;
+        exists = 0;
 
     } else {
         status = NGX_HTTP_NO_CONTENT;
+        exists = 1;
 
         if (ngx_is_dir(&fi)) {
             ngx_log_error(NGX_LOG_ERR, r->connection->log, NGX_EISDIR,
@@ -261,6 +266,20 @@ ngx_http_dav_put_handler(ngx_http_request_t *r)
             ngx_http_finalize_request(r, NGX_HTTP_CONFLICT);
             return;
         }
+    }
+
+    rc = ngx_http_dav_test_put_preconditions(r, &fi, exists);
+
+    if (rc != NGX_OK) {
+
+        if (ngx_delete_file(temp->data) == NGX_FILE_ERROR) {
+            ngx_log_error(NGX_LOG_CRIT, r->connection->log, ngx_errno,
+                          ngx_delete_file_n " \"%s\" failed",
+                          temp->data);
+        }
+
+        ngx_http_finalize_request(r, rc);
+        return;
     }
 
     dlcf = ngx_http_get_module_loc_conf(r, ngx_http_dav_module);
@@ -301,6 +320,100 @@ ngx_http_dav_put_handler(ngx_http_request_t *r)
 
     ngx_http_finalize_request(r, ngx_http_send_header(r));
     return;
+}
+
+
+/*
+ * Evaluate the If-Match and If-None-Match preconditions of a PUT
+ * against the current target, as RFC 9110 requires, before the PUT
+ * replaces it.  The conditional response filter cannot do this: it
+ * only runs once the content handler has already committed the
+ * write, and only for a 200 response.
+ *
+ * ngx_http_test_if_match() compares against the ETag in headers_out
+ * and treats "*" as a match, which is only correct when a current
+ * representation exists.  Handle "*" here based on existence, and
+ * expose the current file's ETag through headers_out for the
+ * comparison, restoring the previous values afterwards so that the
+ * old ETag is not sent with the PUT response.
+ */
+
+static ngx_int_t
+ngx_http_dav_test_put_preconditions(ngx_http_request_t *r,
+    ngx_file_info_t *fi, ngx_uint_t exists)
+{
+    off_t             length;
+    time_t            modified;
+    ngx_int_t         rc;
+    ngx_table_elt_t  *etag, *header;
+
+    if (r->headers_in.if_match == NULL
+        && r->headers_in.if_none_match == NULL)
+    {
+        return NGX_OK;
+    }
+
+    etag = r->headers_out.etag;
+    length = r->headers_out.content_length_n;
+    modified = r->headers_out.last_modified_time;
+
+    if (exists && ngx_is_file(fi)) {
+        r->headers_out.content_length_n = ngx_file_size(fi);
+        r->headers_out.last_modified_time = ngx_file_mtime(fi);
+
+        if (ngx_http_set_etag(r) != NGX_OK) {
+            rc = NGX_HTTP_INTERNAL_SERVER_ERROR;
+            goto done;
+        }
+    }
+
+    rc = NGX_OK;
+
+    header = r->headers_in.if_match;
+
+    if (header) {
+
+        if (header->value.len == 1 && header->value.data[0] == '*') {
+
+            if (!exists) {
+                rc = NGX_HTTP_PRECONDITION_FAILED;
+                goto done;
+            }
+
+        } else if (!exists || !ngx_http_test_if_match(r, header, 0)) {
+            rc = NGX_HTTP_PRECONDITION_FAILED;
+            goto done;
+        }
+    }
+
+    header = r->headers_in.if_none_match;
+
+    if (header) {
+
+        if (header->value.len == 1 && header->value.data[0] == '*') {
+
+            if (exists) {
+                rc = NGX_HTTP_PRECONDITION_FAILED;
+                goto done;
+            }
+
+        } else if (exists && ngx_http_test_if_match(r, header, 1)) {
+            rc = NGX_HTTP_PRECONDITION_FAILED;
+            goto done;
+        }
+    }
+
+done:
+
+    if (r->headers_out.etag != etag) {
+        r->headers_out.etag->hash = 0;
+        r->headers_out.etag = etag;
+    }
+
+    r->headers_out.content_length_n = length;
+    r->headers_out.last_modified_time = modified;
+
+    return rc;
 }
 
 
