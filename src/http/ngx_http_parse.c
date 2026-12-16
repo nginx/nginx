@@ -13,6 +13,8 @@
 static ngx_table_elt_t *ngx_http_parse_multi_header_lines_internal(
     ngx_http_request_t *r, ngx_table_elt_t *headers, ngx_str_t *name,
     ngx_str_t *value, u_char sep);
+static u_char *ngx_http_parse_multi_header_element_end(u_char *p,
+    u_char *end, u_char sep);
 
 static uint32_t  usual[] = {
     0x00000000, /* 0000 0000 0000 0000  0000 0000 0000 0000 */
@@ -2021,7 +2023,7 @@ static ngx_table_elt_t *
 ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
     ngx_table_elt_t *headers, ngx_str_t *name, ngx_str_t *value, u_char sep)
 {
-    u_char           *start, *last, *end, ch, ht;
+    u_char           *start, *last, *end, ht;
     ngx_table_elt_t  *h;
 
     /*
@@ -2079,9 +2081,7 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
 
             while (start < end && *start == ' ') { start++; }
 
-            for (last = start; last < end && *last != sep; last++) {
-                /* void */
-            }
+            last = ngx_http_parse_multi_header_element_end(start, end, sep);
 
             value->len = last - start;
             value->data = start;
@@ -2090,11 +2090,10 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
 
         skip:
 
-            while (start < end) {
-                ch = *start++;
-                if (ch == sep) {
-                    break;
-                }
+            start = ngx_http_parse_multi_header_element_end(start, end, sep);
+
+            if (start < end) {
+                start++;
             }
 
             while (start < end && (*start == ' ' || *start == ht)) {
@@ -2104,6 +2103,43 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
     }
 
     return NULL;
+}
+
+
+static u_char *
+ngx_http_parse_multi_header_element_end(u_char *p, u_char *end, u_char sep)
+{
+    ngx_uint_t  quoted;
+
+    /*
+     * a comma inside a quoted string does not separate list elements,
+     * while cookie pairs are separated at every semicolon
+     */
+
+    quoted = 0;
+
+    for ( /* void */ ; p < end; p++) {
+        if (quoted) {
+            if (*p == '\\' && p + 1 < end) {
+                p++;
+
+            } else if (*p == '"') {
+                quoted = 0;
+            }
+
+            continue;
+        }
+
+        if (*p == sep) {
+            break;
+        }
+
+        if (*p == '"' && sep == ',') {
+            quoted = 1;
+        }
+    }
+
+    return p;
 }
 
 
