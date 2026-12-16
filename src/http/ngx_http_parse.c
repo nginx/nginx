@@ -2057,11 +2057,17 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
                 goto skip;
             }
 
-            for (start += name->len;
-                 start < end && (*start == ' ' || *start == ht);
-                 start++)
-            {
-                /* void */
+            start += name->len;
+
+            /*
+             * whitespace is skipped before a separator and, in cookies
+             * only, around "="
+             */
+
+            if (value == NULL || sep == ';') {
+                while (start < end && (*start == ' ' || *start == ht)) {
+                    start++;
+                }
             }
 
             if (value == NULL) {
@@ -2079,7 +2085,9 @@ ngx_http_parse_multi_header_lines_internal(ngx_http_request_t *r,
 
             start++;
 
-            while (start < end && *start == ' ') { start++; }
+            if (sep == ';') {
+                while (start < end && *start == ' ') { start++; }
+            }
 
             last = ngx_http_parse_multi_header_element_end(start, end, sep);
 
