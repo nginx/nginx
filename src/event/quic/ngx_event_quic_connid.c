@@ -179,6 +179,14 @@ retire:
 
     qc->max_retired_seqnum = f->retire;
 
+    /* the active path takes precedence for new client ids */
+
+    if (qc->path->cid->seqnum < f->retire) {
+        if (ngx_quic_retire_client_id(c, qc->path->cid) != NGX_OK) {
+            return NGX_ERROR;
+        }
+    }
+
     q = ngx_queue_head(&qc->client_ids);
 
     while (q != ngx_queue_sentinel(&qc->client_ids)) {
@@ -232,8 +240,20 @@ ngx_quic_retire_client_id(ngx_connection_t *c, ngx_quic_client_id_t *cid)
 
     /*
      * we are going to retire client id which is in use;
-     * it may be shared by several paths after NAT rebinding
+     * it may be shared by several paths after NAT rebinding,
+     * the active path takes precedence for a new client id
      */
+
+    if (qc->path->cid == cid) {
+        new_cid = ngx_quic_next_client_id(c);
+        if (new_cid == NULL) {
+            return NGX_ERROR;
+        }
+
+        qc->path->cid = new_cid;
+        new_cid->used++;
+        cid->used--;
+    }
 
     q = ngx_queue_head(&qc->paths);
 
@@ -246,21 +266,17 @@ ngx_quic_retire_client_id(ngx_connection_t *c, ngx_quic_client_id_t *cid)
             continue;
         }
 
-        if (path == qc->path) {
-            /* this is the active path: update it with new CID */
+        if (path->tag == NGX_QUIC_PATH_BACKUP) {
+            /* keep the backup path to revert to, see RFC 9000, 9.3.2 */
+
             new_cid = ngx_quic_next_client_id(c);
-            if (new_cid == NULL) {
-                return NGX_ERROR;
+
+            if (new_cid) {
+                path->cid = new_cid;
+                new_cid->used++;
+                cid->used--;
+                continue;
             }
-
-            qc->path->cid = new_cid;
-            new_cid->used++;
-
-            if (--cid->used == 0) {
-                return ngx_quic_free_client_id(c, cid);
-            }
-
-            continue;
         }
 
         if (cid->used == 1) {
@@ -271,6 +287,10 @@ ngx_quic_retire_client_id(ngx_connection_t *c, ngx_quic_client_id_t *cid)
         if (ngx_quic_free_path(c, path) != NGX_OK) {
             return NGX_ERROR;
         }
+    }
+
+    if (cid->used == 0) {
+        return ngx_quic_free_client_id(c, cid);
     }
 
     return NGX_OK;
@@ -358,8 +378,13 @@ ngx_quic_next_client_id(ngx_connection_t *c)
     {
         cid = ngx_queue_data(q, ngx_quic_client_id_t, queue);
 
-        if (!cid->used || cid->len == 0) {
+        if (cid->len == 0) {
             /* a zero-length client id is used on all paths */
+            return cid;
+        }
+
+        if (!cid->used && cid->seqnum >= qc->max_retired_seqnum) {
+            /* client ids below Retire Prior To are being retired */
             return cid;
         }
     }
