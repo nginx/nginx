@@ -647,7 +647,6 @@ ngx_quic_send_path_challenge(ngx_connection_t *c, ngx_quic_path_t *path)
         || ngx_quic_path_limit(c, path, 1200) < 1200)
     {
         min = 0;
-        path->mtu_unvalidated = 1;
 
     } else {
         min = 1200;
@@ -664,6 +663,10 @@ ngx_quic_send_path_challenge(ngx_connection_t *c, ngx_quic_path_t *path)
     if (rc == NGX_AGAIN) {
         path->challenge_pending = 1;
         return NGX_AGAIN;
+    }
+
+    if (min == 0) {
+        path->mtu_unvalidated = 1;
     }
 
     return NGX_OK;
