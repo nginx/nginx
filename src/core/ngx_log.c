@@ -321,7 +321,11 @@ ngx_log_init(u_char *prefix, u_char *error_log)
     size_t   nlen, plen;
 
     ngx_log.file = &ngx_log_file;
+#if (NGX_DEBUG)
+    ngx_log.log_level = NGX_LOG_DEBUG_ALL;
+#else
     ngx_log.log_level = NGX_LOG_NOTICE;
+#endif
 
     if (error_log == NULL) {
         error_log = (u_char *) NGX_ERROR_LOG_PATH;
