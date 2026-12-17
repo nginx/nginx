@@ -80,6 +80,12 @@ ngx_quic_output(ngx_connection_t *c)
     qc = ngx_quic_get_connection(c);
     cg = &qc->congestion;
 
+    /* retry PATH_CHALLENGE before data exhausts the anti-amplification limit */
+
+    if (!qc->closing) {
+        ngx_quic_retry_path_challenges(c);
+    }
+
     in_flight = cg->in_flight;
 
 #if ((NGX_HAVE_UDP_SEGMENT) && (NGX_HAVE_MSGHDR_MSG_CONTROL))

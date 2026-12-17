@@ -134,9 +134,7 @@ ngx_quic_handle_path_response_frame(ngx_connection_t *c,
             continue;
         }
 
-        if (ngx_memcmp(path->challenge[0], f->data, sizeof(f->data)) == 0
-            || ngx_memcmp(path->challenge[1], f->data, sizeof(f->data)) == 0)
-        {
+        if (ngx_memcmp(path->challenge, f->data, sizeof(f->data)) == 0) {
             goto valid;
         }
     }
@@ -566,9 +564,17 @@ ngx_quic_handle_migration(ngx_connection_t *c, ngx_quic_header_t *pkt)
     if (next->validated) {
         ngx_quic_set_connection_path(c, next);
 
-    } else if (next->state != NGX_QUIC_PATH_VALIDATING) {
-        if (ngx_quic_validate_path(c, next) != NGX_OK) {
-            return NGX_ERROR;
+    } else {
+        /* prevent old path packets contribution to congestion control */
+
+        ctx = ngx_quic_get_send_ctx(qc, NGX_QUIC_ENCRYPTION_APPLICATION);
+        qc->rst_pnum = ctx->pnum;
+        qc->congestion.in_flight = 0;
+
+        if (next->state != NGX_QUIC_PATH_VALIDATING) {
+            if (ngx_quic_validate_path(c, next) != NGX_OK) {
+                return NGX_ERROR;
+            }
         }
     }
 
@@ -596,7 +602,7 @@ ngx_quic_validate_path(ngx_connection_t *c, ngx_quic_path_t *path)
 
     path->tries = 0;
 
-    if (RAND_bytes((u_char *) path->challenge, sizeof(path->challenge)) != 1) {
+    if (RAND_bytes(path->challenge, sizeof(path->challenge)) != 1) {
         return NGX_ERROR;
     }
 
@@ -618,51 +624,101 @@ static ngx_int_t
 ngx_quic_send_path_challenge(ngx_connection_t *c, ngx_quic_path_t *path)
 {
     size_t             min;
-    ngx_uint_t         n;
+    ngx_int_t          rc;
     ngx_quic_frame_t  *frame;
 
     ngx_log_debug2(NGX_LOG_DEBUG_EVENT, c->log, 0,
                    "quic path seq:%uL send path_challenge tries:%ui",
                    path->seqnum, path->tries);
 
-    for (n = 0; n < 2; n++) {
+    frame = ngx_quic_alloc_frame(c);
+    if (frame == NULL) {
+        return NGX_ERROR;
+    }
 
-        frame = ngx_quic_alloc_frame(c);
-        if (frame == NULL) {
-            return NGX_ERROR;
-        }
+    frame->level = NGX_QUIC_ENCRYPTION_APPLICATION;
+    frame->type = NGX_QUIC_FT_PATH_CHALLENGE;
+    frame->ignore_loss = 1;
 
-        frame->level = NGX_QUIC_ENCRYPTION_APPLICATION;
-        frame->type = NGX_QUIC_FT_PATH_CHALLENGE;
-        frame->ignore_loss = 1;
+    ngx_memcpy(frame->u.path_challenge.data, path->challenge, 8);
 
-        ngx_memcpy(frame->u.path_challenge.data, path->challenge[n], 8);
+    /*
+     * RFC 9000, 8.2.1.  Initiating Path Validation
+     *
+     * An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+     * to at least the smallest allowed maximum datagram size of 1200 bytes,
+     * unless the anti-amplification limit for the path does not permit
+     * sending a datagram of this size.
+     */
 
-        /*
-         * RFC 9000, 8.2.1.  Initiating Path Validation
-         *
-         * An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
-         * to at least the smallest allowed maximum datagram size of 1200 bytes,
-         * unless the anti-amplification limit for the path does not permit
-         * sending a datagram of this size.
-         */
+    if (path->mtu_unvalidated
+        || ngx_quic_path_limit(c, path, 1200) < 1200)
+    {
+        min = 0;
 
-        if (path->mtu_unvalidated
-            || ngx_quic_path_limit(c, path, 1200) < 1200)
-        {
-            min = 0;
-            path->mtu_unvalidated = 1;
+    } else {
+        min = 1200;
+    }
 
-        } else {
-            min = 1200;
-        }
+    rc = ngx_quic_frame_sendto(c, frame, min, path);
 
-        if (ngx_quic_frame_sendto(c, frame, min, path) == NGX_ERROR) {
-            return NGX_ERROR;
-        }
+    path->challenge_pending = 0;
+
+    if (rc == NGX_ERROR) {
+        return NGX_ERROR;
+    }
+
+    if (rc == NGX_AGAIN) {
+        path->challenge_pending = 1;
+        return NGX_AGAIN;
+    }
+
+    if (min == 0) {
+        path->mtu_unvalidated = 1;
     }
 
     return NGX_OK;
+}
+
+
+void
+ngx_quic_retry_path_challenges(ngx_connection_t *c)
+{
+    ngx_msec_t              pto;
+    ngx_uint_t              sent;
+    ngx_queue_t            *q;
+    ngx_quic_path_t        *path;
+    ngx_quic_send_ctx_t    *ctx;
+    ngx_quic_connection_t  *qc;
+
+    qc = ngx_quic_get_connection(c);
+    ctx = ngx_quic_get_send_ctx(qc, NGX_QUIC_ENCRYPTION_APPLICATION);
+
+    sent = 0;
+
+    for (q = ngx_queue_head(&qc->paths);
+         q != ngx_queue_sentinel(&qc->paths);
+         q = ngx_queue_next(q))
+    {
+        path = ngx_queue_data(q, ngx_quic_path_t, queue);
+
+        if (!path->challenge_pending
+            || path->state != NGX_QUIC_PATH_VALIDATING)
+        {
+            continue;
+        }
+
+        if (ngx_quic_send_path_challenge(c, path) == NGX_OK) {
+            sent = 1;
+
+            pto = ngx_max(ngx_quic_pto(c, ctx), 1000) << path->tries;
+            path->expires = ngx_current_msec + pto;
+        }
+    }
+
+    if (sent) {
+        ngx_quic_set_path_timer(c);
+    }
 }
 
 
