@@ -78,6 +78,11 @@ ngx_quic_output(ngx_connection_t *c)
     c->log->action = "sending frames";
 
     qc = ngx_quic_get_connection(c);
+
+    if (qc->draining) {
+        return NGX_OK;
+    }
+
     cg = &qc->congestion;
 
     in_flight = cg->in_flight;
@@ -1284,6 +1289,12 @@ ngx_quic_frame_sendto(ngx_connection_t *c, ngx_quic_frame_t *frame,
     static u_char           dst[NGX_QUIC_MAX_UDP_PAYLOAD_SIZE];
 
     qc = ngx_quic_get_connection(c);
+
+    if (qc->draining) {
+        ngx_quic_free_frame(c, frame);
+        return NGX_OK;
+    }
+
     cg = &qc->congestion;
     ctx = ngx_quic_get_send_ctx(qc, frame->level);
 
