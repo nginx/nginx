@@ -2595,6 +2595,14 @@ ngx_http_proxy_v2_parse_header(ngx_http_request_t *r,
         ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                        "http proxy parse header: start");
 
+        if (ctx->stream_id == 0) {
+            ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                          "upstream sent %s frame with zero stream id",
+                          ctx->type == NGX_HTTP_V2_HEADERS_FRAME
+                          ? "headers" : "continuation");
+            return NGX_ERROR;
+        }
+
         if (ctx->type == NGX_HTTP_V2_HEADERS_FRAME) {
             ctx->parsing_headers = 1;
             ctx->fragment_state = 0;
@@ -3383,6 +3391,10 @@ ngx_http_proxy_v2_validate_header_name(ngx_http_request_t *r, ngx_str_t *s)
     u_char      ch;
     ngx_uint_t  i;
 
+    if (s->len == 0) {
+        return NGX_ERROR;
+    }
+
     for (i = 0; i < s->len; i++) {
         ch = s->data[i];
 
@@ -3443,6 +3455,13 @@ ngx_http_proxy_v2_parse_rst_stream(ngx_http_request_t *r,
     state = ctx->frame_state;
 
     if (state == sw_start) {
+        if (ctx->stream_id == 0) {
+            ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                          "upstream sent rst stream frame "
+                          "with zero stream id");
+            return NGX_ERROR;
+        }
+
         if (ctx->rest != 4) {
             ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
                           "upstream sent rst stream frame "
