@@ -126,7 +126,9 @@ ngx_http_upstream_get_least_conn_peer(ngx_peer_connection_t *pc, void *data)
 
 #if (NGX_HTTP_UPSTREAM_ZONE)
     if (peers->config && rrp->config != *peers->config) {
-        goto busy;
+        if (ngx_http_upstream_rr_peers_resync(rrp) != NGX_OK) {
+            goto busy;
+        }
     }
 #endif
 
