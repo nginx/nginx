@@ -14,6 +14,12 @@
 #include <ngx_http.h>
 #include <nginx.h>
 
+/* Use Perl's portable statement macros with the macOS SDK headers. */
+#if (NGX_DARWIN) && defined(__clang__)                                        \
+    && !defined(PERL_GCC_BRACE_GROUPS_FORBIDDEN)
+#define PERL_GCC_BRACE_GROUPS_FORBIDDEN
+#endif
+
 #include <EXTERN.h>
 #include <perl.h>
 
