@@ -117,6 +117,8 @@ static ngx_int_t
     ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
     ngx_table_elt_t *h, ngx_uint_t offset);
 #if (NGX_HTTP_CACHE)
+static ngx_int_t ngx_http_upstream_cc_seconds(ngx_http_request_t *r,
+    ngx_table_elt_t *h, ngx_str_t *name);
 static ngx_int_t ngx_http_upstream_process_delta_seconds(u_char *p,
     u_char *last);
 #endif
@@ -5099,6 +5101,17 @@ ngx_http_upstream_process_set_cookie(ngx_http_request_t *r, ngx_table_elt_t *h,
 }
 
 
+#if (NGX_HTTP_CACHE)
+
+static ngx_str_t  ngx_http_upstream_cc_s_maxage = ngx_string("s-maxage");
+static ngx_str_t  ngx_http_upstream_cc_max_age = ngx_string("max-age");
+static ngx_str_t  ngx_http_upstream_cc_stale_wr =
+                                       ngx_string("stale-while-revalidate");
+static ngx_str_t  ngx_http_upstream_cc_stale_ie = ngx_string("stale-if-error");
+
+#endif
+
+
 static ngx_int_t
 ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
     ngx_table_elt_t *h, ngx_uint_t offset)
@@ -5134,6 +5147,12 @@ ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
         goto extensions;
     }
 
+    /*
+     * the directives are matched anywhere in the value, as before,
+     * erring on the side of not caching, while a number of seconds
+     * above zero is then taken only from an element of the list
+     */
+
     if (ngx_strlcasestrn(start, last, (u_char *) "no-cache", 8 - 1) != NULL
         || ngx_strlcasestrn(start, last, (u_char *) "no-store", 8 - 1) != NULL
         || ngx_strlcasestrn(start, last, (u_char *) "private", 7 - 1) != NULL)
@@ -5163,6 +5182,27 @@ ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
             return NGX_OK;
         }
 
+        n = ngx_http_upstream_cc_seconds(r, h, &ngx_http_upstream_cc_s_maxage);
+
+        if (n == NGX_DECLINED) {
+            n = ngx_http_upstream_cc_seconds(r, h,
+                                             &ngx_http_upstream_cc_max_age);
+        }
+
+        if (n == NGX_DECLINED) {
+            goto extensions;
+        }
+
+        if (n == NGX_ERROR) {
+            u->cacheable = 0;
+            return NGX_OK;
+        }
+
+        if (n == 0) {
+            u->headers_in.no_cache = 1;
+            goto extensions;
+        }
+
         r->cache->valid_sec = ngx_min((ngx_uint_t) ngx_time() + n,
                                       NGX_MAX_INT_T_VALUE);
         u->headers_in.expired = 0;
@@ -5176,13 +5216,20 @@ extensions:
     if (p) {
         n = ngx_http_upstream_process_delta_seconds(p + 23, last);
 
+        if (n > 0) {
+            n = ngx_http_upstream_cc_seconds(r, h,
+                                             &ngx_http_upstream_cc_stale_wr);
+        }
+
         if (n == NGX_ERROR) {
             u->cacheable = 0;
             return NGX_OK;
         }
 
-        r->cache->updating_sec = n;
-        r->cache->error_sec = n;
+        if (n != NGX_DECLINED) {
+            r->cache->updating_sec = n;
+            r->cache->error_sec = n;
+        }
     }
 
     p = ngx_strlcasestrn(start, last, (u_char *) "stale-if-error=", 15 - 1);
@@ -5190,12 +5237,19 @@ extensions:
     if (p) {
         n = ngx_http_upstream_process_delta_seconds(p + 15, last);
 
+        if (n > 0) {
+            n = ngx_http_upstream_cc_seconds(r, h,
+                                             &ngx_http_upstream_cc_stale_ie);
+        }
+
         if (n == NGX_ERROR) {
             u->cacheable = 0;
             return NGX_OK;
         }
 
-        r->cache->error_sec = n;
+        if (n != NGX_DECLINED) {
+            r->cache->error_sec = n;
+        }
     }
     }
 #endif
@@ -5205,6 +5259,21 @@ extensions:
 
 
 #if (NGX_HTTP_CACHE)
+
+static ngx_int_t
+ngx_http_upstream_cc_seconds(ngx_http_request_t *r, ngx_table_elt_t *h,
+    ngx_str_t *name)
+{
+    ngx_str_t  value;
+
+    if (ngx_http_parse_multi_header_lines(r, h, name, &value) == NULL) {
+        return NGX_DECLINED;
+    }
+
+    return ngx_http_upstream_process_delta_seconds(value.data,
+                                                   value.data + value.len);
+}
+
 
 static ngx_int_t
 ngx_http_upstream_process_delta_seconds(u_char *p, u_char *last)
@@ -5461,6 +5530,9 @@ ngx_http_upstream_process_charset(ngx_http_request_t *r, ngx_table_elt_t *h,
 }
 
 
+static ngx_str_t  ngx_http_upstream_close = ngx_string("close");
+
+
 static ngx_int_t
 ngx_http_upstream_process_connection(ngx_http_request_t *r, ngx_table_elt_t *h,
     ngx_uint_t offset)
@@ -5476,8 +5548,8 @@ ngx_http_upstream_process_connection(ngx_http_request_t *r, ngx_table_elt_t *h,
     *ph = h;
     h->next = NULL;
 
-    if (ngx_strlcasestrn(h->value.data, h->value.data + h->value.len,
-                         (u_char *) "close", 5 - 1)
+    if (ngx_http_parse_multi_header_lines(r, h, &ngx_http_upstream_close,
+                                          NULL)
         != NULL)
     {
         u->headers_in.connection_close = 1;
