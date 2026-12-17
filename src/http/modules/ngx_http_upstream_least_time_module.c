@@ -549,6 +549,7 @@ ngx_http_upstream_free_least_time_peer(ngx_peer_connection_t *pc,
 {
     ngx_http_upstream_lt_peer_data_t *ltp = data;
 
+    ngx_msec_t                         last;
     ngx_http_upstream_t               *u;
     ngx_http_upstream_rr_peer_t       *peer;
     ngx_http_upstream_rr_peers_t      *peers;
@@ -566,8 +567,14 @@ ngx_http_upstream_free_least_time_peer(ngx_peer_connection_t *pc,
     ngx_http_upstream_rr_peer_lock(peers, peer);
 
     if (ltp->inflight) {
-        ngx_http_upstream_least_time_inflight_done(ltp, peers, peer,
-                                                   u->state->response_time);
+        last = u->state->response_time;
+
+        if (last == (ngx_msec_t) -1) {
+            /* response time is not yet set when switching to next upstream */
+            last = ngx_current_msec - u->start_time;
+        }
+
+        ngx_http_upstream_least_time_inflight_done(ltp, peers, peer, last);
     }
 
     /*
