@@ -73,10 +73,24 @@ struct ngx_peer_connection_s {
 
                                      /* ngx_connection_log_error_e */
     unsigned                         log_error:2;
+    unsigned                         local_pair:1;  /* local has two addresses */
 
     NGX_COMPAT_BEGIN(1)
     NGX_COMPAT_END
 };
+
+
+static ngx_inline ngx_addr_t *
+ngx_event_connect_local(ngx_peer_connection_t *pc)
+{
+    if (pc->local_pair
+        && pc->local[1].sockaddr->sa_family == pc->sockaddr->sa_family)
+    {
+        return &pc->local[1];
+    }
+
+    return pc->local;
+}
 
 
 ngx_int_t ngx_event_connect_peer(ngx_peer_connection_t *pc);
