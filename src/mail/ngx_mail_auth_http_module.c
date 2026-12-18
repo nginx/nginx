@@ -1157,8 +1157,8 @@ ngx_mail_auth_http_create_request(ngx_mail_session_t *s, ngx_pool_t *pool,
     ngx_str_t                  login, passwd;
     ngx_connection_t          *c;
 #if (NGX_MAIL_SSL)
-    ngx_str_t                  protocol, cipher, verify, subject, issuer,
-                               serial, fingerprint, raw_cert, cert;
+    ngx_str_t                  protocol, cipher, group, verify, subject,
+                               issuer, serial, fingerprint, raw_cert, cert;
     ngx_mail_ssl_conf_t       *sslcf;
 #endif
     ngx_mail_core_srv_conf_t  *cscf;
@@ -1189,9 +1189,14 @@ ngx_mail_auth_http_create_request(ngx_mail_session_t *s, ngx_pool_t *pool,
 
         cipher.len = ngx_strlen(cipher.data);
 
+        if (ngx_ssl_get_curve(c, pool, &group) != NGX_OK) {
+            return NULL;
+        }
+
     } else {
         ngx_str_null(&protocol);
         ngx_str_null(&cipher);
+        ngx_str_null(&group);
     }
 
     sslcf = ngx_mail_get_module_srv_conf(s, ngx_mail_ssl_module);
@@ -1294,6 +1299,8 @@ ngx_mail_auth_http_create_request(ngx_mail_session_t *s, ngx_pool_t *pool,
                + sizeof("Auth-SSL-Protocol: ") - 1 + protocol.len
                      + sizeof(CRLF) - 1
                + sizeof("Auth-SSL-Cipher: ") - 1 + cipher.len
+                     + sizeof(CRLF) - 1
+               + sizeof("Auth-SSL-Group: ") - 1 + group.len
                      + sizeof(CRLF) - 1
                + sizeof("Auth-SSL-Verify: ") - 1 + verify.len
                      + sizeof(CRLF) - 1
@@ -1430,6 +1437,13 @@ ngx_mail_auth_http_create_request(ngx_mail_session_t *s, ngx_pool_t *pool,
             b->last = ngx_cpymem(b->last, "Auth-SSL-Cipher: ",
                                  sizeof("Auth-SSL-Cipher: ") - 1);
             b->last = ngx_copy(b->last, cipher.data, cipher.len);
+            *b->last++ = CR; *b->last++ = LF;
+        }
+
+        if (group.len) {
+            b->last = ngx_cpymem(b->last, "Auth-SSL-Group: ",
+                                 sizeof("Auth-SSL-Group: ") - 1);
+            b->last = ngx_copy(b->last, group.data, group.len);
             *b->last++ = CR; *b->last++ = LF;
         }
 
