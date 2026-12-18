@@ -239,6 +239,7 @@ ngx_mail_imap_parse_command(ngx_mail_session_t *s)
         sw_argument,
         sw_backslash,
         sw_literal,
+        sw_literal_size,
         sw_no_sync_literal_argument,
         sw_start_literal_argument,
         sw_literal_argument,
@@ -480,9 +481,13 @@ ngx_mail_imap_parse_command(ngx_mail_session_t *s)
                 }
                 s->quoted = 0;
                 /* fall through */
-            case ' ':
             case CR:
             case LF:
+                if (s->quoted) {
+                    goto invalid;
+                }
+                /* fall through */
+            case ' ':
                 arg = ngx_array_push(&s->args);
                 if (arg == NULL) {
                     return NGX_ERROR;
@@ -539,6 +544,14 @@ ngx_mail_imap_parse_command(ngx_mail_session_t *s)
             break;
 
         case sw_literal:
+            if (ch >= '0' && ch <= '9') {
+                s->literal_len = ch - '0';
+                state = sw_literal_size;
+                break;
+            }
+            goto invalid;
+
+        case sw_literal_size:
             if (s->literal_len > NGX_MAX_SIZE_T_VALUE / 10) {
                 goto invalid;
             }
@@ -571,6 +584,26 @@ ngx_mail_imap_parse_command(ngx_mail_session_t *s)
             case LF:
                 s->buffer->pos = p + 1;
                 s->arg_start = p + 1;
+
+                if (s->literal_len == 0) {
+                    arg = ngx_array_push(&s->args);
+                    if (arg == NULL) {
+                        return NGX_ERROR;
+                    }
+                    arg->len = 0;
+                    arg->data = p;
+                    s->arg_start = NULL;
+
+                    if (s->no_sync_literal == 0) {
+                        s->state = sw_end_literal_argument;
+                        return NGX_IMAP_NEXT;
+                    }
+
+                    state = sw_end_literal_argument;
+                    s->no_sync_literal = 0;
+                    break;
+                }
+
                 if (s->no_sync_literal == 0) {
                     s->state = sw_literal_argument;
                     return NGX_IMAP_NEXT;
@@ -584,7 +617,7 @@ ngx_mail_imap_parse_command(ngx_mail_session_t *s)
             break;
 
         case sw_literal_argument:
-            if (s->literal_len && --s->literal_len) {
+            if (--s->literal_len) {
                 break;
             }
 
