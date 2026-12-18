@@ -4713,7 +4713,7 @@ ngx_http_core_root(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
     clcf->alias = alias ? clcf->name.len : 0;
     clcf->root = value[1];
 
-    if (!alias && clcf->root.len > 0
+    if (!alias && clcf->root.len > 1
         && clcf->root.data[clcf->root.len - 1] == '/')
     {
         clcf->root.len--;
@@ -4723,6 +4723,10 @@ ngx_http_core_root(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         if (ngx_conf_full_name(cf->cycle, &clcf->root, 0) != NGX_OK) {
             return NGX_CONF_ERROR;
         }
+    }
+
+    if (!alias && value[1].len == 1 && value[1].data[0] == '/') {
+        clcf->root.len--;
     }
 
     n = ngx_http_script_variables_count(&clcf->root);
