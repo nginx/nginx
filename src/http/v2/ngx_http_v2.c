@@ -731,6 +731,7 @@ ngx_http_v2_lingering_close(ngx_connection_t *c)
         }
 
         if (rc == NGX_AGAIN) {
+            ngx_reusable_connection(c, 0);
             c->ssl->handler = ngx_http_v2_lingering_close;
             return;
         }

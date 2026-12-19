@@ -4095,6 +4095,7 @@ ngx_http_close_connection(ngx_connection_t *c)
 
     if (c->ssl) {
         if (ngx_ssl_shutdown(c) == NGX_AGAIN) {
+            ngx_reusable_connection(c, 0);
             c->ssl->handler = ngx_http_close_connection;
             return;
         }
