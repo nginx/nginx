@@ -1456,7 +1456,7 @@ ngx_http_grpc_body_output_filter(void *data, ngx_chain_t *in)
 
     in = ctx->in;
 
-    while (in && limit > 0) {
+    while (in && ctx->send_window >= 0) {
 
         ngx_log_debug7(NGX_LOG_DEBUG_EVENT, r->connection->log, 0,
                        "grpc output in  l:%d f:%d %p, pos %p, size: %z "
@@ -1470,6 +1470,10 @@ ngx_http_grpc_body_output_filter(void *data, ngx_chain_t *in)
 
         if (ngx_buf_special(in->buf)) {
             goto next;
+        }
+
+        if (limit == 0) {
+            break;
         }
 
         if (in->buf->in_file) {
