@@ -1196,6 +1196,10 @@ ngx_http_script_regex_start_code(ngx_http_script_engine_t *e)
         p = r->captures_data;
 
         for (n = 2; n < r->ncaptures; n += 2) {
+            if (cap[n] < 0) {
+                continue;
+            }
+
             e->buf.len += cap[n + 1] - cap[n];
 
             if (code->uri) {
@@ -1415,7 +1419,7 @@ ngx_http_script_copy_capture_len_code(ngx_http_script_engine_t *e)
 
     n = code->n;
 
-    if (n < r->ncaptures) {
+    if (n < r->ncaptures && r->captures[n] >= 0) {
 
         cap = r->captures;
         len = cap[n + 1] - cap[n];
@@ -1457,7 +1461,7 @@ ngx_http_script_copy_capture_code(ngx_http_script_engine_t *e)
 
     pos = e->pos;
 
-    if (n < r->ncaptures) {
+    if (n < r->ncaptures && r->captures[n] >= 0) {
 
         cap = r->captures;
         len = cap[n + 1] - cap[n];

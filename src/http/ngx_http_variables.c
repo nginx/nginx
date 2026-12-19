@@ -2743,11 +2743,18 @@ ngx_http_regex_exec(ngx_http_request_t *r, ngx_http_regex_t *re, ngx_str_t *s)
         index = re->variables[i].index;
         vv = &r->variables[index];
 
-        vv->len = r->captures[n + 1] - r->captures[n];
+        if (n < (ngx_uint_t) rc * 2 && r->captures[n] >= 0) {
+            vv->len = r->captures[n + 1] - r->captures[n];
+            vv->data = &s->data[r->captures[n]];
+
+        } else {
+            vv->len = 0;
+            vv->data = (u_char *) "";
+        }
+
         vv->valid = 1;
         vv->no_cacheable = 0;
         vv->not_found = 0;
-        vv->data = &s->data[r->captures[n]];
 
 #if (NGX_DEBUG)
         {

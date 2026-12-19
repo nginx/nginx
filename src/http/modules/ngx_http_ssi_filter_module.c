@@ -1609,8 +1609,13 @@ ngx_http_ssi_get_variable(ngx_http_request_t *r, ngx_str_t *name,
 
             i *= 2;
 
-            value->data = ctx->captures_data + ctx->captures[i];
-            value->len = ctx->captures[i + 1] - ctx->captures[i];
+            if (ctx->captures[i] >= 0) {
+                value->data = ctx->captures_data + ctx->captures[i];
+                value->len = ctx->captures[i + 1] - ctx->captures[i];
+
+            } else {
+                ngx_str_set(value, "");
+            }
 
             return value;
         }
@@ -1977,8 +1982,13 @@ ngx_http_ssi_regex_match(ngx_http_request_t *r, ngx_str_t *pattern,
 
             n = 2 * ((p[0] << 8) + p[1]);
 
-            value.data = &str->data[captures[n]];
-            value.len = captures[n + 1] - captures[n];
+            if (n < (ngx_uint_t) rc * 2 && captures[n] >= 0) {
+                value.data = &str->data[captures[n]];
+                value.len = captures[n + 1] - captures[n];
+
+            } else {
+                ngx_str_set(&value, "");
+            }
 
             key = ngx_hash_strlow(name.data, name.data, name.len);
 

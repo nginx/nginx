@@ -954,7 +954,7 @@ ngx_stream_script_copy_capture_len_code(ngx_stream_script_engine_t *e)
 
     n = code->n;
 
-    if (n < s->ncaptures) {
+    if (n < s->ncaptures && s->captures[n] >= 0) {
         cap = s->captures;
         len = cap[n + 1] - cap[n];
         return len;
@@ -984,7 +984,7 @@ ngx_stream_script_copy_capture_code(ngx_stream_script_engine_t *e)
 
     pos = e->pos;
 
-    if (n < s->ncaptures) {
+    if (n < s->ncaptures && s->captures[n] >= 0) {
         cap = s->captures;
         len = cap[n + 1] - cap[n];
         p = s->captures_data + cap[n];
