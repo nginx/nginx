@@ -10,7 +10,7 @@ What it checks, against a running nginx with a DAV location on /dav/:
     source collection is left intact
 
 Run it with nginx already running, e.g.:
-  POC_ROOT=/tmp/nginx-test/root POC_BASE=http://127.0.0.1:18080 python3 test_dav_dot_segment.py
+  POC_ROOT=/tmp/nginx-test/root POC_BASE=http://127.0.0.1:18080 python3 tests/dav_dot_segment_test.py
 
 POC_ROOT is the directory that contains the DAV root (it must contain
 dav/ after reset, which this script recreates). POC_BASE defaults to
