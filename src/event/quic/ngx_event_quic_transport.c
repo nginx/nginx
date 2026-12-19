@@ -1690,10 +1690,18 @@ ngx_quic_parse_transport_param(u_char *p, u_char *end, uint64_t id,
         break;
 
     case NGX_QUIC_TP_INITIAL_MAX_STREAMS_BIDI:
+        if (varint > 0x1000000000000000) {
+            /* RFC 9000, 4.6: values above 2^60 are invalid */
+            return NGX_ERROR;
+        }
         dst->initial_max_streams_bidi = varint;
         break;
 
     case NGX_QUIC_TP_INITIAL_MAX_STREAMS_UNI:
+        if (varint > 0x1000000000000000) {
+            /* RFC 9000, 4.6: values above 2^60 are invalid */
+            return NGX_ERROR;
+        }
         dst->initial_max_streams_uni = varint;
         break;
 
@@ -1726,7 +1734,10 @@ ngx_quic_parse_transport_params(u_char *p, u_char *end, ngx_quic_tp_t *tp,
     ngx_log_t *log)
 {
     uint64_t   id, len;
+    uint64_t   seen;
     ngx_int_t  rc;
+
+    seen = 0;
 
     while (p < end) {
         p = ngx_quic_parse_int(p, end, &id);
@@ -1734,6 +1745,23 @@ ngx_quic_parse_transport_params(u_char *p, u_char *end, ngx_quic_tp_t *tp,
             ngx_log_error(NGX_LOG_INFO, log, 0,
                           "quic failed to parse transport param id");
             return NGX_ERROR;
+        }
+
+        /*
+         * RFC 9000, 7.4: an endpoint SHOULD treat receipt of duplicate
+         * transport parameters as a connection error.  All transport
+         * parameters defined in this document are in the permanent
+         * 0x00-0x3f range (RFC 9000, 22.3).
+         */
+        if (id < 64) {
+            if (seen & (1ULL << id)) {
+                ngx_log_error(NGX_LOG_INFO, log, 0,
+                              "quic duplicate transport param id:0x%xL",
+                              id);
+                return NGX_ERROR;
+            }
+
+            seen |= (1ULL << id);
         }
 
         switch (id) {
