@@ -699,6 +699,12 @@ ngx_http_image_size(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
 
                 p++;
 
+                if (*p <= 0x01 || (*p >= 0xd0 && *p <= 0xd9)) {
+                    /* stuffed zero byte or a marker without parameters */
+                    p++;
+                    continue;
+                }
+
                 if ((*p == 0xc0 || *p == 0xc1 || *p == 0xc2 || *p == 0xc3
                      || *p == 0xc9 || *p == 0xca || *p == 0xcb)
                     && (width == 0 || height == 0))
@@ -717,7 +723,7 @@ ngx_http_image_size(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
                     app += len;
                 }
 
-                p += len;
+                p += len + 1;
 
                 continue;
             }
