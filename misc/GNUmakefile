@@ -6,9 +6,9 @@ TEMP =		tmp
 
 CC =		cl
 OBJS =		objs.msvc8
-OPENSSL =	openssl-3.5.9
+OPENSSL =	openssl-3.5.10
 ZLIB =		zlib-1.4
-PCRE =		pcre2-10.49
+PCRE =		pcre2-10.50
 
 
 release: export
