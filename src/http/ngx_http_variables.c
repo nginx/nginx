@@ -1668,12 +1668,14 @@ ngx_http_variable_document_root(ngx_http_request_t *r,
         v->data = clcf->root.data;
 
     } else {
-        if (ngx_http_script_run(r, &path, clcf->root_lengths->elts, 0,
+        if (ngx_http_script_run(r, &path, clcf->root_lengths->elts, 1,
                                 clcf->root_values->elts)
             == NULL)
         {
             return NGX_ERROR;
         }
+
+        path.data[--path.len] = '\0';
 
         if (ngx_get_full_name(r->pool, (ngx_str_t *) &ngx_cycle->prefix, &path)
             != NGX_OK)
