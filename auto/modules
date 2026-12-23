@@ -1041,6 +1041,7 @@ if [ $MAIL != NO ]; then
     MAIL_MODULES=
     MAIL_DEPS=
     MAIL_INCS=
+    MAIL_LIBS=
 
     ngx_module_type=MAIL
     ngx_module_libs=
@@ -1122,6 +1123,7 @@ if [ $STREAM != NO ]; then
     STREAM_MODULES=
     STREAM_DEPS=
     STREAM_INCS=
+    STREAM_LIBS=
 
     ngx_module_type=STREAM
     ngx_module_libs=
@@ -1514,7 +1516,7 @@ if [ $MAIL != NO ]; then
         ngx_module_incs=
         ngx_module_deps=
         ngx_module_srcs=$MAIL_SRCS
-        ngx_module_libs=
+        ngx_module_libs=$MAIL_LIBS
         ngx_module_link=DYNAMIC
 
         . auto/module
@@ -1534,7 +1536,7 @@ if [ $STREAM != NO ]; then
         ngx_module_incs=
         ngx_module_deps=
         ngx_module_srcs=$STREAM_SRCS
-        ngx_module_libs=
+        ngx_module_libs=$STREAM_LIBS
         ngx_module_link=DYNAMIC
 
         . auto/module
