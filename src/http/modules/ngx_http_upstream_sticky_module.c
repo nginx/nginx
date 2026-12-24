@@ -761,21 +761,15 @@ ngx_http_upstream_sticky_sess_lookup(ngx_http_upstream_sticky_sess_t *sess,
 
         /* hash == node->key */
 
-        do {
+        sn = (ngx_http_upstream_sticky_sess_node_t *) node;
 
-            sn = (ngx_http_upstream_sticky_sess_node_t *) node;
+        rc = ngx_memcmp(key->md5, sn->u.md5, 16);
 
-            rc = ngx_memcmp(key->md5, sn->u.md5, 16);
+        if (rc == 0) {
+            return sn;
+        }
 
-            if (rc == 0) {
-                return sn;
-            }
-
-            node = (rc < 0) ? node->left : node->right;
-
-        } while (node != sentinel && hash == node->key);
-
-        break;
+        node = (rc < 0) ? node->left : node->right;
     }
 
     return NULL;
