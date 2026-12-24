@@ -412,6 +412,7 @@ ngx_http_upstream_least_time_eta(ngx_http_upstream_lt_peer_data_t *ltp,
     ngx_http_upstream_rr_peer_t *peer)
 {
     time_t      now;
+    time_t      n;
     ngx_msec_t  rt;
 
     switch (ltp->conf->mode) {
@@ -431,7 +432,8 @@ ngx_http_upstream_least_time_eta(ngx_http_upstream_lt_peer_data_t *ltp,
          * once in fail_timeout make response time of a peer 2 times
          * lower to give chances to slow peers
          */
-        rt >>= (now - peer->checked) / (peer->fail_timeout + 1);
+        n = (now - peer->checked) / (peer->fail_timeout + 1);
+        rt = (n < (time_t) (sizeof(ngx_msec_t) * 8)) ? rt >> n : 0;
     }
 
     if (peer->inflight_reqs > 0) {
