@@ -2078,6 +2078,12 @@ ngx_http_process_request_header(ngx_http_request_t *r)
         }
     }
 
+    if (r->headers_in.upgrade && r->http_version < NGX_HTTP_VERSION_11) {
+        ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                       "ignoring \"Upgrade\" header in HTTP/1.0 request");
+        r->headers_in.upgrade = NULL;
+    }
+
     if (r->headers_in.connection_type == NGX_HTTP_CONNECTION_KEEP_ALIVE) {
         if (r->headers_in.keep_alive) {
             r->headers_in.keep_alive_n =
