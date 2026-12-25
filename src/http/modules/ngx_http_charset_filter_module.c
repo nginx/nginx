@@ -262,14 +262,11 @@ ngx_http_charset_header_filter(ngx_http_request_t *r)
         || source_charset == NGX_HTTP_NO_CHARSET)
     {
         if (source_charset != charset
+            || dst.len != src.len
             || ngx_strncasecmp(dst.data, src.data, dst.len) != 0)
         {
             goto no_charset_map;
         }
-
-        ngx_http_set_charset(r, &dst);
-
-        return ngx_http_next_header_filter(r);
     }
 
     if (source_charset == charset) {
