@@ -224,6 +224,10 @@ ngx_parse_http_time(u_char *value, size_t len)
         return NGX_ERROR;
     }
 
+    if (day == 0 || year < 1970) {
+        return NGX_ERROR;
+    }
+
     if (day == 29 && month == 1) {
         if ((year & 3) || ((year % 100 == 0) && (year % 400) != 0)) {
             return NGX_ERROR;
