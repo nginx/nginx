@@ -102,7 +102,7 @@ static ngx_resolver_node_t *ngx_resolver_lookup_addr(ngx_resolver_t *r,
 static void ngx_resolver_rbtree_insert_value(ngx_rbtree_node_t *temp,
     ngx_rbtree_node_t *node, ngx_rbtree_node_t *sentinel);
 static ngx_int_t ngx_resolver_copy(ngx_resolver_t *r, ngx_str_t *name,
-    u_char *buf, u_char *src, u_char *last);
+    u_char *buf, u_char *src, u_char *last, u_char *rdend);
 static ngx_int_t ngx_resolver_set_timeout(ngx_resolver_t *r,
     ngx_resolver_ctx_t *ctx);
 static void ngx_resolver_timeout_handler(ngx_event_t *ev);
@@ -1952,10 +1952,11 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
 {
     char                       *err;
     u_char                     *cname;
-    size_t                      len;
+    size_t                      len, clen, offset;
     int32_t                     ttl;
     uint32_t                    hash;
     in_addr_t                  *addr;
+    ngx_int_t                   rc;
     ngx_str_t                   name;
     ngx_uint_t                  type, class, qident, naddrs, a, i, j, start;
 #if (NGX_HAVE_INET6)
@@ -1968,7 +1969,7 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
     ngx_resolver_connection_t  *rec;
 
     if (ngx_resolver_copy(r, &name, buf,
-                          buf + sizeof(ngx_resolver_hdr_t), buf + n)
+                          buf + sizeof(ngx_resolver_hdr_t), buf + n, NULL)
         != NGX_OK)
     {
         return;
@@ -2170,6 +2171,7 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
     i = ans;
     naddrs = 0;
     cname = NULL;
+    clen = 0;
 
     for (a = 0; a < nan; a++) {
 
@@ -2178,6 +2180,22 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
         while (i < n) {
 
             if (buf[i] & 0xc0) {
+                if ((buf[i] & 0xc0) != 0xc0) {
+                    err = "invalid label type in DNS response";
+                    goto invalid;
+                }
+
+                if (n - i < 2) {
+                    goto short_response;
+                }
+
+                offset = ((buf[i] & 0x3f) << 8) + buf[i + 1];
+
+                if (offset < sizeof(ngx_resolver_hdr_t) || offset >= n) {
+                    err = "name is out of DNS response";
+                    goto invalid;
+                }
+
                 i += 2;
                 goto found;
             }
@@ -2227,6 +2245,10 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
 
         i += sizeof(ngx_resolver_an_t);
 
+        if (len > n - i) {
+            goto short_response;
+        }
+
         switch (type) {
 
         case NGX_RESOLVE_A:
@@ -2239,10 +2261,6 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
             if (len != 4) {
                 err = "invalid A record in DNS response";
                 goto invalid;
-            }
-
-            if (i + 4 > n) {
-                goto short_response;
             }
 
             naddrs++;
@@ -2262,10 +2280,6 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
                 goto invalid;
             }
 
-            if (i + 16 > n) {
-                goto short_response;
-            }
-
             naddrs++;
 
             break;
@@ -2273,7 +2287,15 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
 
         case NGX_RESOLVE_CNAME:
 
+            if (ngx_resolver_copy(r, NULL, buf, &buf[i], buf + n,
+                                  &buf[i + len])
+                == NGX_ERROR)
+            {
+                goto failed;
+            }
+
             cname = &buf[i];
+            clen = len;
 
             break;
 
@@ -2518,7 +2540,32 @@ ngx_resolver_process_a(ngx_resolver_t *r, u_char *buf, size_t n,
             goto next;
         }
 
-        if (ngx_resolver_copy(r, &name, buf, cname, buf + n) != NGX_OK) {
+        rc = ngx_resolver_copy(r, &name, buf, cname, buf + n, cname + clen);
+        if (rc != NGX_OK) {
+            if (rc == NGX_DECLINED) {
+                next = rn->waiting;
+                rn->waiting = NULL;
+
+                ngx_queue_remove(&rn->queue);
+
+                ngx_rbtree_delete(&r->name_rbtree, &rn->node);
+
+                /* unlock name mutex */
+
+                while (next) {
+                    ctx = next;
+                    ctx->state = NGX_RESOLVE_NXDOMAIN;
+                    ctx->valid = ngx_time() + (r->valid ? r->valid : 10);
+                    next = ctx->next;
+
+                    ctx->handler(ctx);
+                }
+
+                ngx_resolver_free_node(r, rn);
+
+                return;
+            }
+
             goto failed;
         }
 
@@ -2622,9 +2669,10 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
 {
     char                       *err;
     u_char                     *cname;
-    size_t                      len;
+    size_t                      len, clen, offset;
     int32_t                     ttl;
     uint32_t                    hash;
+    ngx_int_t                   rc;
     ngx_str_t                   name;
     ngx_uint_t                  type, qident, class, start, nsrvs, a, i, j;
     ngx_resolver_an_t          *an;
@@ -2634,7 +2682,7 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
     ngx_resolver_connection_t  *rec;
 
     if (ngx_resolver_copy(r, &name, buf,
-                          buf + sizeof(ngx_resolver_hdr_t), buf + n)
+                          buf + sizeof(ngx_resolver_hdr_t), buf + n, NULL)
         != NGX_OK)
     {
         return;
@@ -2727,6 +2775,7 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
     i = ans;
     nsrvs = 0;
     cname = NULL;
+    clen = 0;
 
     for (a = 0; a < nan; a++) {
 
@@ -2735,6 +2784,22 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
         while (i < n) {
 
             if (buf[i] & 0xc0) {
+                if ((buf[i] & 0xc0) != 0xc0) {
+                    err = "invalid label type in DNS response";
+                    goto invalid;
+                }
+
+                if (n - i < 2) {
+                    goto short_response;
+                }
+
+                offset = ((buf[i] & 0x3f) << 8) + buf[i + 1];
+
+                if (offset < sizeof(ngx_resolver_hdr_t) || offset >= n) {
+                    err = "name is out of DNS response";
+                    goto invalid;
+                }
+
                 i += 2;
                 goto found;
             }
@@ -2784,6 +2849,10 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
 
         i += sizeof(ngx_resolver_an_t);
 
+        if (len > n - i) {
+            goto short_response;
+        }
+
         switch (type) {
 
         case NGX_RESOLVE_SRV:
@@ -2792,8 +2861,9 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
                 goto short_response;
             }
 
-            if (ngx_resolver_copy(r, NULL, buf, &buf[i + 6], buf + n)
-                != NGX_OK)
+            if (ngx_resolver_copy(r, NULL, buf, &buf[i + 6], buf + n,
+                                  &buf[i + len])
+                == NGX_ERROR)
             {
                 goto failed;
             }
@@ -2804,7 +2874,15 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
 
         case NGX_RESOLVE_CNAME:
 
+            if (ngx_resolver_copy(r, NULL, buf, &buf[i], buf + n,
+                                  &buf[i + len])
+                == NGX_ERROR)
+            {
+                goto failed;
+            }
+
             cname = &buf[i];
+            clen = len;
 
             break;
 
@@ -2874,8 +2952,8 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
                 srvs[j].port = (buf[i + 4] << 8) + buf[i + 5];
 
                 if (ngx_resolver_copy(r, &srvs[j].name, buf, &buf[i + 6],
-                                      buf + n)
-                    != NGX_OK)
+                                      buf + n, &buf[i + len])
+                    == NGX_ERROR)
                 {
                     goto failed;
                 }
@@ -2918,7 +2996,30 @@ ngx_resolver_process_srv(ngx_resolver_t *r, u_char *buf, size_t n,
 
         /* CNAME only */
 
-        if (ngx_resolver_copy(r, &name, buf, cname, buf + n) != NGX_OK) {
+        rc = ngx_resolver_copy(r, &name, buf, cname, buf + n, cname + clen);
+        if (rc != NGX_OK) {
+            if (rc == NGX_DECLINED) {
+                next = rn->waiting;
+                rn->waiting = NULL;
+
+                ngx_queue_remove(&rn->queue);
+
+                ngx_rbtree_delete(&r->srv_rbtree, &rn->node);
+
+                while (next) {
+                    ctx = next;
+                    ctx->state = NGX_RESOLVE_NXDOMAIN;
+                    ctx->valid = ngx_time() + (r->valid ? r->valid : 10);
+                    next = ctx->next;
+
+                    ctx->handler(ctx);
+                }
+
+                ngx_resolver_free_node(r, rn);
+
+                return;
+            }
+
             goto failed;
         }
 
@@ -3046,6 +3147,26 @@ ngx_resolver_resolve_srv_names(ngx_resolver_ctx_t *ctx, ngx_resolver_node_t *rn)
     }
 
     for (i = 0; i < (ngx_uint_t) rn->nsrvs; i++) {
+        srvs[i].priority = rn->u.srvs[i].priority;
+        srvs[i].weight = rn->u.srvs[i].weight;
+        srvs[i].port = rn->u.srvs[i].port;
+
+        if (rn->u.srvs[i].name.len == 0) {
+            srvs[i].name.data = ngx_resolver_calloc(r, 1);
+            if (srvs[i].name.data == NULL) {
+                goto failed;
+            }
+
+            srvs[i].state = NGX_RESOLVE_NXDOMAIN;
+
+            if (--ctx->count == 0) {
+                ngx_resolver_report_srv(r, ctx);
+                return;
+            }
+
+            continue;
+        }
+
         srvs[i].name.data = ngx_resolver_alloc(r, rn->u.srvs[i].name.len);
         if (srvs[i].name.data == NULL) {
             goto failed;
@@ -3066,9 +3187,6 @@ ngx_resolver_resolve_srv_names(ngx_resolver_ctx_t *ctx, ngx_resolver_node_t *rn)
         cctx->srvs = &srvs[i];
         cctx->timeout = ctx->timeout;
 
-        srvs[i].priority = rn->u.srvs[i].priority;
-        srvs[i].weight = rn->u.srvs[i].weight;
-        srvs[i].port = rn->u.srvs[i].port;
         srvs[i].ctx = cctx;
 
         if (ngx_resolve_name(cctx) == NGX_ERROR) {
@@ -3154,10 +3272,10 @@ ngx_resolver_process_ptr(ngx_resolver_t *r, u_char *buf, size_t n,
     ngx_uint_t ident, ngx_uint_t code, ngx_uint_t nan)
 {
     char                 *err;
-    size_t                len;
+    size_t                len, offset;
     in_addr_t             addr;
     int32_t               ttl;
-    ngx_int_t             octet;
+    ngx_int_t             octet, rc;
     ngx_str_t             name;
     ngx_uint_t            mask, type, class, qident, a, i, start;
     ngx_queue_t          *expire_queue;
@@ -3172,7 +3290,7 @@ ngx_resolver_process_ptr(ngx_resolver_t *r, u_char *buf, size_t n,
 #endif
 
     if (ngx_resolver_copy(r, &name, buf,
-                          buf + sizeof(ngx_resolver_hdr_t), buf + n)
+                          buf + sizeof(ngx_resolver_hdr_t), buf + n, NULL)
         != NGX_OK)
     {
         return;
@@ -3320,6 +3438,22 @@ valid:
         while (i < n) {
 
             if (buf[i] & 0xc0) {
+                if ((buf[i] & 0xc0) != 0xc0) {
+                    err = "invalid label type in DNS response";
+                    goto invalid;
+                }
+
+                if (n - i < 2) {
+                    goto short_response;
+                }
+
+                offset = ((buf[i] & 0x3f) << 8) + buf[i + 1];
+
+                if (offset < sizeof(ngx_resolver_hdr_t) || offset >= n) {
+                    err = "name is out of DNS response";
+                    goto invalid;
+                }
+
                 i += 2;
                 goto found;
             }
@@ -3371,6 +3505,10 @@ valid:
 
         i += sizeof(ngx_resolver_an_t);
 
+        if (len > n - i) {
+            goto short_response;
+        }
+
         switch (type) {
 
         case NGX_RESOLVE_PTR:
@@ -3398,7 +3536,13 @@ valid:
 
 ptr:
 
-    if (ngx_resolver_copy(r, &name, buf, buf + i, buf + n) != NGX_OK) {
+    rc = ngx_resolver_copy(r, &name, buf, buf + i, buf + n, buf + i + len);
+    if (rc != NGX_OK) {
+        if (rc == NGX_DECLINED) {
+            err = "zero-length domain name in DNS response";
+            goto invalid;
+        }
+
         goto failed;
     }
 
@@ -4025,15 +4169,17 @@ ngx_resolver_create_addr_query(ngx_resolver_t *r, ngx_resolver_node_t *rn,
 
 static ngx_int_t
 ngx_resolver_copy(ngx_resolver_t *r, ngx_str_t *name, u_char *buf, u_char *src,
-    u_char *last)
+    u_char *last, u_char *rdend)
 {
     char        *err;
-    u_char      *p, *dst;
+    u_char      *p, *dst, *limit;
     size_t       len;
-    ngx_uint_t   i, n;
+    ngx_uint_t   i, n, jumped;
 
     p = src;
     len = 0;
+    jumped = 0;
+    limit = (rdend != NULL) ? rdend : last;
 
     /*
      * compression pointers allow to create endless loop, so we set limit;
@@ -4041,9 +4187,19 @@ ngx_resolver_copy(ngx_resolver_t *r, ngx_str_t *name, u_char *buf, u_char *src,
      */
 
     for (i = 0; i < 128; i++) {
+        if (p >= limit) {
+            err = "name is out of DNS response";
+            goto invalid;
+        }
+
         n = *p++;
 
         if (n == 0) {
+            if (rdend != NULL && !jumped && p != rdend) {
+                err = "invalid name length in DNS response";
+                goto invalid;
+            }
+
             if (len > 254) {
                 err = "too long name in DNS response";
                 goto invalid;
@@ -4058,22 +4214,37 @@ ngx_resolver_copy(ngx_resolver_t *r, ngx_str_t *name, u_char *buf, u_char *src,
                 goto invalid;
             }
 
-            if (p >= last) {
+            if (p >= limit) {
                 err = "name is out of DNS response";
                 goto invalid;
             }
 
+            if (rdend != NULL && !jumped && p + 1 != rdend) {
+                err = "invalid name length in DNS response";
+                goto invalid;
+            }
+
             n = ((n & 0x3f) << 8) + *p;
+
+            if (n < sizeof(ngx_resolver_hdr_t)
+                || (size_t) n >= (size_t) (last - buf))
+            {
+                err = "name is out of DNS response";
+                goto invalid;
+            }
+
             p = &buf[n];
+            limit = last;
+            jumped = 1;
 
         } else {
-            len += 1 + n;
-            p = &p[n];
-        }
+            if ((size_t) (limit - p) <= n) {
+                err = "name is out of DNS response";
+                goto invalid;
+            }
 
-        if (p >= last) {
-            err = "name is out of DNS response";
-            goto invalid;
+            len += 1 + n;
+            p += n;
         }
     }
 
@@ -4087,12 +4258,15 @@ invalid:
 
 done:
 
-    if (name == NULL) {
-        return NGX_OK;
+    if (len == 0) {
+        if (name != NULL) {
+            ngx_str_null(name);
+        }
+
+        return NGX_DECLINED;
     }
 
-    if (len == 0) {
-        ngx_str_null(name);
+    if (name == NULL) {
         return NGX_OK;
     }
 
