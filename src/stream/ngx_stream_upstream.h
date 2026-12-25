@@ -93,6 +93,18 @@ struct ngx_stream_upstream_srv_conf_s {
 };
 
 
+#if (NGX_STREAM_SSL || NGX_COMPAT)
+
+typedef struct {
+    ngx_str_t                          protocol;
+    ngx_str_t                          cipher;
+    ngx_str_t                          curve;
+    ngx_str_t                          sigalg;
+} ngx_stream_upstream_ssl_state_t;
+
+#endif
+
+
 typedef struct {
     ngx_msec_t                         response_time;
     ngx_msec_t                         connect_time;
@@ -101,6 +113,10 @@ typedef struct {
     off_t                              bytes_received;
 
     ngx_str_t                         *peer;
+
+#if (NGX_STREAM_SSL || NGX_COMPAT)
+    ngx_stream_upstream_ssl_state_t   *ssl_state;
+#endif
 
     NGX_COMPAT_BEGIN(2)
     NGX_COMPAT_END

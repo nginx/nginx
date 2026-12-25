@@ -60,6 +60,18 @@
 #define NGX_HTTP_UPSTREAM_NOTIFY_HEADER      0x1
 
 
+#if (NGX_HTTP_SSL || NGX_COMPAT)
+
+typedef struct {
+    ngx_str_t                        protocol;
+    ngx_str_t                        cipher;
+    ngx_str_t                        curve;
+    ngx_str_t                        sigalg;
+} ngx_http_upstream_ssl_state_t;
+
+#endif
+
+
 typedef struct {
     ngx_uint_t                       status;
     ngx_msec_t                       response_time;
@@ -71,6 +83,10 @@ typedef struct {
     off_t                            bytes_sent;
 
     ngx_str_t                       *peer;
+
+#if (NGX_HTTP_SSL || NGX_COMPAT)
+    ngx_http_upstream_ssl_state_t   *ssl_state;
+#endif
 
     NGX_COMPAT_BEGIN(2)
     NGX_COMPAT_END
