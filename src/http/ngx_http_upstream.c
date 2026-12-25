@@ -2189,6 +2189,46 @@ ngx_http_upstream_send_request(ngx_http_request_t *r, ngx_http_upstream_t *u,
     rc = ngx_http_upstream_send_request_body(r, u, do_write);
 
     if (rc == NGX_ERROR) {
+
+#if (NGX_HAVE_FIONREAD)
+
+        /*
+         * the write may fail before the read event for a response
+         * already received is handled; an unbuffered request cannot
+         * be passed to the next server, so process the response
+         */
+
+        if (r->request_body_no_buffering
+            && c->write->error
+            && !u->header_sent
+            && !u->ssl
+            && ngx_socket_nread(c->fd, &c->read->available) == 0
+            && c->read->available > 0)
+        {
+            ngx_log_debug1(NGX_LOG_DEBUG_HTTP, c->log, 0,
+                           "http upstream response after write error, "
+                           "avail:%d", c->read->available);
+
+            u->write_event_handler = ngx_http_upstream_dummy_handler;
+
+            (void) ngx_handle_write_event(c->write, 0);
+
+            if (r->read_event_handler
+                == ngx_http_upstream_read_request_handler)
+            {
+                r->read_event_handler = ngx_http_block_reading;
+
+                if (r->connection->read->timer_set) {
+                    ngx_del_timer(r->connection->read);
+                }
+            }
+
+            ngx_http_upstream_process_header(r, u);
+            return;
+        }
+
+#endif
+
         ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
         return;
     }
@@ -2536,6 +2576,12 @@ ngx_http_upstream_process_header(ngx_http_request_t *r, ngx_http_upstream_t *u)
         n = c->recv(c, u->buffer.last, u->buffer.end - u->buffer.last);
 
         if (n == NGX_AGAIN) {
+
+            if (c->write->error) {
+                ngx_http_upstream_next(r, u, NGX_HTTP_UPSTREAM_FT_ERROR);
+                return;
+            }
+
 #if 0
             ngx_add_timer(rev, u->read_timeout);
 #endif
