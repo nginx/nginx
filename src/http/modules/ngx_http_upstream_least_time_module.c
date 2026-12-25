@@ -205,7 +205,7 @@ ngx_http_upstream_get_least_time_peer(ngx_peer_connection_t *pc, void *data)
 #endif
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    best = ngx_http_upstream_get_rr_peer_by_sid(rrp, pc->hint, &p, 0);
+    best = ngx_http_upstream_get_rr_peer_by_sid(pc, rrp, &p, 0);
 
     if (best) {
         goto best_chosen;

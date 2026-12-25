@@ -744,7 +744,7 @@ ngx_http_upstream_get_round_robin_peer(ngx_peer_connection_t *pc, void *data)
 
     if (peers->single) {
 #if (NGX_HTTP_UPSTREAM_SID)
-        peer = ngx_http_upstream_get_rr_peer_by_sid(rrp, pc->hint, &i, 0);
+        peer = ngx_http_upstream_get_rr_peer_by_sid(pc, rrp, &i, 0);
 
         if (peer == NULL) {
 #endif
@@ -857,7 +857,7 @@ ngx_http_upstream_get_peer(ngx_http_upstream_rr_peer_data_t *rrp,
 #endif
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    st_peer = ngx_http_upstream_get_rr_peer_by_sid(rrp, pc->hint, &p, 0);
+    st_peer = ngx_http_upstream_get_rr_peer_by_sid(pc, rrp, &p, 0);
 
     if (st_peer) {
 
@@ -956,12 +956,15 @@ best_chosen:
 #if (NGX_HTTP_UPSTREAM_SID)
 
 ngx_http_upstream_rr_peer_t *
-ngx_http_upstream_get_rr_peer_by_sid(ngx_http_upstream_rr_peer_data_t *rrp,
-    ngx_str_t *hint, ngx_uint_t *p, ngx_uint_t lock)
+ngx_http_upstream_get_rr_peer_by_sid(ngx_peer_connection_t *pc,
+    ngx_http_upstream_rr_peer_data_t *rrp, ngx_uint_t *p, ngx_uint_t lock)
 {
     uintptr_t                     m;
+    ngx_str_t                    *hint;
     ngx_uint_t                    i, n;
     ngx_http_upstream_rr_peer_t  *peer;
+
+    hint = pc->hint;
 
     if (hint == NULL) {
         return NULL;
@@ -1011,6 +1014,15 @@ found:
 
     if (peer->max_conns && peer->conns >= peer->max_conns) {
         goto failed;
+    }
+
+    if (peer->down) {
+        /*
+         * a draining peer is not counted in the number of tries,
+         * but can be selected for a sticky session
+         */
+
+        pc->tries++;
     }
 
     *p = i;

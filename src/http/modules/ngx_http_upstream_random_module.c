@@ -250,7 +250,7 @@ ngx_http_upstream_get_random_peer(ngx_peer_connection_t *pc, void *data)
     now = ngx_time();
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    peer = ngx_http_upstream_get_rr_peer_by_sid(rrp, pc->hint, &i, 1);
+    peer = ngx_http_upstream_get_rr_peer_by_sid(pc, rrp, &i, 1);
 
     if (peer) {
         n = i / (8 * sizeof(uintptr_t));
@@ -377,7 +377,7 @@ ngx_http_upstream_get_random2_peer(ngx_peer_connection_t *pc, void *data)
 #endif
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    peer = ngx_http_upstream_get_rr_peer_by_sid(rrp, pc->hint, &i, 0);
+    peer = ngx_http_upstream_get_rr_peer_by_sid(pc, rrp, &i, 0);
 
     if (peer) {
         n = i / (8 * sizeof(uintptr_t));

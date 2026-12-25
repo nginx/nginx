@@ -184,7 +184,7 @@ ngx_http_upstream_get_ip_hash_peer(ngx_peer_connection_t *pc, void *data)
     hash = iphp->hash;
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    peer = ngx_http_upstream_get_rr_peer_by_sid(&iphp->rrp, pc->hint, &p, 1);
+    peer = ngx_http_upstream_get_rr_peer_by_sid(pc, &iphp->rrp, &p, 1);
 
     if (peer) {
         n = p / (8 * sizeof(uintptr_t));

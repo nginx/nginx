@@ -201,7 +201,7 @@ ngx_http_upstream_get_hash_peer(ngx_peer_connection_t *pc, void *data)
     pc->connection = NULL;
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    peer = ngx_http_upstream_get_rr_peer_by_sid(&hp->rrp, pc->hint, &p, 1);
+    peer = ngx_http_upstream_get_rr_peer_by_sid(pc, &hp->rrp, &p, 1);
 
     if (peer) {
         n = p / (8 * sizeof(uintptr_t));
@@ -621,7 +621,7 @@ ngx_http_upstream_get_chash_peer(ngx_peer_connection_t *pc, void *data)
     point = &points->point[0];
 
 #if (NGX_HTTP_UPSTREAM_SID)
-    best = ngx_http_upstream_get_rr_peer_by_sid(&hp->rrp, pc->hint, &best_i, 0);
+    best = ngx_http_upstream_get_rr_peer_by_sid(pc, &hp->rrp, &best_i, 0);
 
     if (best) {
         goto found;

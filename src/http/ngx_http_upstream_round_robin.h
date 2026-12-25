@@ -283,8 +283,8 @@ void ngx_http_upstream_save_round_robin_peer_session(ngx_peer_connection_t *pc,
 void ngx_http_upstream_init_round_robin_sid(ngx_http_upstream_rr_peer_t *peer,
     ngx_str_t *route);
 ngx_http_upstream_rr_peer_t *ngx_http_upstream_get_rr_peer_by_sid(
-    ngx_http_upstream_rr_peer_data_t *rrp, ngx_str_t *hint, ngx_uint_t *p,
-    ngx_uint_t lock);
+    ngx_peer_connection_t *pc, ngx_http_upstream_rr_peer_data_t *rrp,
+    ngx_uint_t *p, ngx_uint_t lock);
 
 #endif
 
