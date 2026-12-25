@@ -1919,7 +1919,9 @@ ngx_http_process_connection(ngx_http_request_t *r, ngx_table_elt_t *h,
     if (ngx_strcasestrn(h->value.data, "close", 5 - 1)) {
         r->headers_in.connection_type = NGX_HTTP_CONNECTION_CLOSE;
 
-    } else if (ngx_strcasestrn(h->value.data, "keep-alive", 10 - 1)) {
+    } else if (r->headers_in.connection_type != NGX_HTTP_CONNECTION_CLOSE
+               && ngx_strcasestrn(h->value.data, "keep-alive", 10 - 1))
+    {
         r->headers_in.connection_type = NGX_HTTP_CONNECTION_KEEP_ALIVE;
     }
 
