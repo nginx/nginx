@@ -616,6 +616,11 @@ ngx_http_file_cache_read(ngx_http_request_t *r, ngx_http_cache_t *c)
         if (ngx_memcmp(c->variant, h->variant, NGX_HTTP_CACHE_KEY_LEN) != 0) {
             ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                            "http file cache vary mismatch");
+
+            if (!c->secondary && h->valid_sec < ngx_time()) {
+                c->expired_main_uniq = c->uniq;
+            }
+
             return ngx_http_file_cache_reopen(r, c);
         }
     }
@@ -1419,6 +1424,60 @@ ngx_http_file_cache_update_variant(ngx_http_request_t *r, ngx_http_cache_t *c)
     }
 
     return NGX_OK;
+}
+
+
+ngx_int_t
+ngx_http_file_cache_update_vary(ngx_http_request_t *r)
+{
+    ngx_http_cache_t            *c;
+    ngx_http_file_cache_t       *cache;
+    ngx_http_file_cache_node_t  *fcn;
+
+    c = r->cache;
+
+    if (c->vary.len) {
+        ngx_http_file_cache_vary(r, c->vary.data, c->vary.len, c->variant);
+
+        if (ngx_memcmp(c->variant, c->key, NGX_HTTP_CACHE_KEY_LEN) == 0) {
+            return NGX_DECLINED;
+        }
+    }
+
+    cache = c->file_cache;
+
+    ngx_shmtx_lock(&cache->shpool->mutex);
+
+    /*
+     * The response belongs under the main key. Reserve that node only
+     * if another request hasn't started updating or replaced the file.
+     * A node discovered by the cache loader may have no uniq yet.
+     */
+    fcn = ngx_http_file_cache_lookup(cache, c->main);
+
+    if (fcn == NULL || !fcn->exists || fcn->deleting || fcn->updating
+        || (fcn->uniq && fcn->uniq != c->expired_main_uniq))
+    {
+        ngx_shmtx_unlock(&cache->shpool->mutex);
+        return NGX_DECLINED;
+    }
+
+    c->node->count--;
+    fcn->count++;
+    fcn->updating = 1;
+    fcn->lock_time = ngx_current_msec + c->lock_age;
+    c->node = fcn;
+    c->lock_time = fcn->lock_time;
+
+    ngx_shmtx_unlock(&cache->shpool->mutex);
+
+    c->updating = 1;
+    c->temp_file = 1;
+    c->secondary = 0;
+    c->file.name.len = 0;
+    ngx_memcpy(c->key, c->main, NGX_HTTP_CACHE_KEY_LEN);
+
+    return ngx_http_file_cache_name(r, cache->path);
 }
 
 
