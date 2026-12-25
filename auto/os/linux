@@ -194,6 +194,32 @@ ngx_feature_test="if (prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) == -1) return 1"
 . auto/feature
 
 
+# Landlock
+
+ngx_feature="Landlock"
+ngx_feature_name="NGX_HAVE_LANDLOCK"
+ngx_feature_run=no
+ngx_feature_incs="#include <linux/landlock.h>
+                  #include <sys/prctl.h>
+                  #include <sys/syscall.h>"
+ngx_feature_path=
+ngx_feature_libs=
+ngx_feature_test="struct landlock_ruleset_attr  attr;
+
+                  attr.handled_access_fs = LANDLOCK_ACCESS_FS_READ_FILE;
+                  (void) prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                  (void) syscall(SYS_landlock_create_ruleset, &attr,
+                                 sizeof(attr.handled_access_fs), 0);
+                  (void) SYS_landlock_add_rule;
+                  (void) SYS_landlock_restrict_self;
+                  (void) LANDLOCK_RULE_PATH_BENEATH"
+. auto/feature
+
+if [ $ngx_found = yes ]; then
+    CORE_SRCS="$CORE_SRCS src/os/unix/ngx_linux_landlock.c"
+fi
+
+
 # capabilities
 
 ngx_feature="capabilities"

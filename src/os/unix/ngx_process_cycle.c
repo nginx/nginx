@@ -921,6 +921,15 @@ ngx_worker_process_init(ngx_cycle_t *cycle, ngx_int_t worker)
         }
     }
 
+#if (NGX_HAVE_LANDLOCK)
+
+    if (ngx_landlock_restrict(cycle) != NGX_OK) {
+        /* fatal */
+        exit(2);
+    }
+
+#endif
+
     sigemptyset(&set);
 
     if (sigprocmask(SIG_SETMASK, &set, NULL) == -1) {

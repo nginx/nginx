@@ -27,6 +27,10 @@ static char *ngx_set_cpu_affinity(ngx_conf_t *cf, ngx_command_t *cmd,
 static char *ngx_set_worker_processes(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf);
 static char *ngx_load_module(ngx_conf_t *cf, ngx_command_t *cmd, void *conf);
+#if (NGX_HAVE_LANDLOCK)
+static char *ngx_set_landlock_path(ngx_conf_t *cf, ngx_command_t *cmd,
+    void *conf);
+#endif
 #if (NGX_HAVE_DLOPEN)
 static void ngx_unload_module(void *data);
 #endif
@@ -152,6 +156,17 @@ static ngx_command_t  ngx_core_commands[] = {
       0,
       0,
       NULL },
+
+#if (NGX_HAVE_LANDLOCK)
+
+    { ngx_string("landlock_path"),
+      NGX_MAIN_CONF|NGX_DIRECT_CONF|NGX_CONF_TAKE12,
+      ngx_set_landlock_path,
+      0,
+      0,
+      NULL },
+
+#endif
 
       ngx_null_command
 };
@@ -1175,6 +1190,17 @@ ngx_core_module_create_conf(ngx_cycle_t *cycle)
         return NULL;
     }
 
+#if (NGX_HAVE_LANDLOCK)
+
+    if (ngx_array_init(&ccf->landlock_paths, cycle->pool, 4,
+                       sizeof(ngx_landlock_path_t))
+        != NGX_OK)
+    {
+        return NULL;
+    }
+
+#endif
+
     return ccf;
 }
 
@@ -1738,6 +1764,55 @@ ngx_unload_module(void *data)
         ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, 0,
                       ngx_dlclose_n " failed (%s)", ngx_dlerror());
     }
+}
+
+#endif
+
+
+#if (NGX_HAVE_LANDLOCK)
+
+static char *
+ngx_set_landlock_path(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+{
+    ngx_core_conf_t  *ccf = conf;
+
+    ngx_str_t            *value;
+    ngx_file_info_t       fi;
+    ngx_landlock_path_t  *path;
+
+    value = cf->args->elts;
+
+    path = ngx_array_push(&ccf->landlock_paths);
+    if (path == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
+    path->name = value[1];
+    path->write = 0;
+
+    if (ngx_conf_full_name(cf->cycle, &path->name, 0) != NGX_OK) {
+        return NGX_CONF_ERROR;
+    }
+
+    if (ngx_file_info(path->name.data, &fi) == NGX_FILE_ERROR) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, ngx_errno,
+                           ngx_file_info_n " \"%V\" failed", &path->name);
+        return NGX_CONF_ERROR;
+    }
+
+    if (cf->args->nelts == 2 || ngx_strcmp(value[2].data, "ro") == 0) {
+        return NGX_CONF_OK;
+    }
+
+    if (ngx_strcmp(value[2].data, "rw") == 0) {
+        path->write = 1;
+        return NGX_CONF_OK;
+    }
+
+    ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                       "invalid parameter \"%V\"", &value[2]);
+
+    return NGX_CONF_ERROR;
 }
 
 #endif
