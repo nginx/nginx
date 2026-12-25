@@ -3677,11 +3677,21 @@ ngx_http_fastcgi_split(ngx_http_request_t *r, ngx_http_fastcgi_loc_conf_t *flcf)
     n = ngx_regex_exec(flcf->split_regex, &r->uri, captures, (1 + 2) * 3);
 
     if (n >= 0) { /* match */
-        f->script_name.len = captures[3] - captures[2];
-        f->script_name.data = r->uri.data + captures[2];
+        if (n > 1 && captures[2] >= 0) {
+            f->script_name.len = captures[3] - captures[2];
+            f->script_name.data = r->uri.data + captures[2];
 
-        f->path_info.len = captures[5] - captures[4];
-        f->path_info.data = r->uri.data + captures[4];
+        } else {
+            ngx_str_set(&f->script_name, "");
+        }
+
+        if (n > 2 && captures[4] >= 0) {
+            f->path_info.len = captures[5] - captures[4];
+            f->path_info.data = r->uri.data + captures[4];
+
+        } else {
+            ngx_str_set(&f->path_info, "");
+        }
 
         return f;
     }
