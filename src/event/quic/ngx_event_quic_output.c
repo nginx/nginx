@@ -82,7 +82,7 @@ ngx_quic_output(ngx_connection_t *c)
 
     /* retry PATH_CHALLENGE before data exhausts the anti-amplification limit */
 
-    if (!qc->closing) {
+    if (qc->retry_challenge && !qc->closing) {
         ngx_quic_retry_path_challenges(c);
     }
 
