@@ -1,13 +1,34 @@
 # Security Policy
 
-This document provides an overview of security concerns related to nginx
-deployments, focusing on confidentiality, integrity, availability, and the
-implications of configurations and misconfigurations.
+This document describes how to report security vulnerabilities in nginx and
+how the nginx team handles disclosure and fixes.
+
+## Threat Model
+
+The nginx team evaluates reported issues against the
+[nginx threat model](https://nginx.org/en/security_threat_model.html)
+to determine whether a bug qualifies as a security vulnerability and
+triggers the security release process. Please review it before submitting
+a report to check what is in scope, how input trust and security impact
+are assessed, and which categories of issues are not considered
+vulnerabilities.
+
+Reports against any supported version are evaluated against the current
+version of the threat model. A bug in nginx that does not qualify as a
+vulnerability under the threat model can be reported in the
+[public issue tracker](https://github.com/nginx/nginx/issues);
+configuration errors and documented behavior are not bugs in nginx.
+Issues in other software, such as external modules or third-party
+libraries, should be reported to the respective project. If in doubt,
+report privately.
 
 ## Reporting a Vulnerability
 
 Please report any vulnerabilities
 [directly to F5](https://www.f5.com/services/support/report-a-vulnerability).
+A report is assessed faster if it identifies the untrusted input,
+demonstrates the security impact, and reproduces the issue without
+loaded code.
 
 ### Vulnerability Disclosure and Fix Process
 
@@ -37,57 +58,3 @@ supported by F5, we generally follow the
 - Fixes will be developed and released within 90 days from the date of
 disclosure. If an extension is needed, we will work with the disclosing person.
 - Publicly disclosed (i.e., Zero-Day vulnerabilities) will be addressed ASAP.
-
-## Confidentiality, Integrity, and Availability
-
-### Confidentiality and Integrity
-
-Vulnerabilities compromising data confidentiality or integrity are considered
-the highest priority. Any issue leading to unauthorized data access, leaks, or
-manipulation will trigger the security release process.
-
-### Availability
-
-Availability issues must meet the following criteria to trigger the security
-release process:
-- Is present in a standard module included with nginx.
-- Arises from traffic that the module is designed to handle.
-- Resource exhaustion issues are not mitigated by existing timeout, rate
-limiting, or buffer size configurations, or applying changes is impractical.
-- Results in highly asymmetric, extreme resource consumption.
-
-Availability issues excluded from the security release process:
-- Local file content or upstream response content resulting only in worker
-process termination.
-- Issues with experimental features which result only in availability impact.
-
-## Trusted Configurations and Misconfigurations
-
-In nginx, configuration files, modules, certificate/key pairs, nginx JavaScript,
-and local file content are considered trusted sources. Issues arising from
-loading or execution of these trusted components are not considered
-vulnerabilities. Operators are responsible for securing and maintaining the
-integrity of these sources. Misconfigurations can create vulnerabilities, and
-operators should implement configurations according to best practices, review
-them regularly, and apply security updates.
-
-## Data Plane vs. Control Plane
-
-The data plane handles traffic through nginx, directly interacting with user
-data. nginx inherently trusts the content and instructions from upstream
-servers. The control plane governs configuration, management, and orchestration.
-Misconfigurations or vulnerabilities in the control plane can cause improper
-behavior in the data plane.
-
-## Modules Under Scope
-
-The policy applies to all nginx modules included in this repository. Security
-considerations and attack vectors for each module will be identified, with
-recommended configurations to mitigate risks.
-
-## Debug Logging and Core Files
-
-Debug logs and core files produced by nginx may contain un-sanitized data,
-including sensitive information like client requests, server configurations,
-and private key material. These artifacts must be handled carefully to avoid
-exposing confidential data.
