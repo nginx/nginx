@@ -505,10 +505,11 @@ ngx_stream_upstream_zone_preresolve(ngx_stream_upstream_rr_peer_t *resolve,
             }
 
             if (opeer->host->service.len != template->host->service.len
-                || ngx_memcmp(opeer->host->service.data,
-                              template->host->service.data,
-                              template->host->service.len)
-                   != 0)
+                || (template->host->service.len
+                    && ngx_memcmp(opeer->host->service.data,
+                                  template->host->service.data,
+                                  template->host->service.len)
+                       != 0))
             {
                 continue;
             }
