@@ -50,6 +50,7 @@ ngx_http_static_handler(ngx_http_request_t *r)
 {
     u_char                    *last, *location;
     size_t                     root, len;
+    time_t                     now;
     uintptr_t                  escape;
     ngx_str_t                  path;
     ngx_int_t                  rc;
@@ -232,6 +233,11 @@ ngx_http_static_handler(ngx_http_request_t *r)
 
     if (ngx_http_set_etag(r) != NGX_OK) {
         return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    now = ngx_time();
+    if (r->headers_out.last_modified_time > now) {
+        r->headers_out.last_modified_time = now;
     }
 
     if (ngx_http_set_content_type(r) != NGX_OK) {
