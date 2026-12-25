@@ -517,6 +517,12 @@ ngx_process_get_status(void)
             return;
         }
 
+#if (NGX_CONTROL_API)
+        if (pid == ngx_control_conf_test.pid) {
+            ngx_control_conf_test.status = status;
+            ngx_control_conf_test.done = 1;
+        }
+#endif
 
         one = 1;
         process = "unknown process";

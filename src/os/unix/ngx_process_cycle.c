@@ -172,6 +172,10 @@ ngx_master_process_cycle(ngx_cycle_t *cycle)
             ngx_log_debug0(NGX_LOG_DEBUG_EVENT, cycle->log, 0, "reap children");
 
             live = ngx_reap_children(cycle);
+
+#if (NGX_CONTROL_API)
+            ngx_sigio = 1;
+#endif
         }
 
 #if (NGX_CONTROL_API)
