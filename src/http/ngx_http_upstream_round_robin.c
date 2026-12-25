@@ -1238,6 +1238,7 @@ ngx_http_upstream_save_round_robin_peer_session(ngx_peer_connection_t *pc,
             ngx_shmtx_lock(&peers->shpool->mutex);
 
             if (peer->ssl_session) {
+                ngx_explicit_memzero(peer->ssl_session, peer->ssl_session_len);
                 ngx_slab_free_locked(peers->shpool, peer->ssl_session);
             }
 
