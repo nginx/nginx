@@ -7,7 +7,7 @@ if [ $USE_PERL != NO ]; then
 
     cat << END                                                >> $NGX_MAKEFILE
 
-install_perl_modules:
+install_perl_modules:	$NGX_OBJS/$ngx_perl_module
 	cd $NGX_OBJS/src/http/modules/perl && \$(MAKE) install
 END
 
