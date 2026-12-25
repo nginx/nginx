@@ -1244,6 +1244,7 @@ ngx_quic_handle_frames(ngx_connection_t *c, ngx_quic_header_t *pkt)
 
         case NGX_QUIC_FT_CONNECTION_CLOSE:
         case NGX_QUIC_FT_CONNECTION_CLOSE_APP:
+            qc->draining = 1;
             do_close = 1;
             continue;
         }
@@ -1417,11 +1418,10 @@ ngx_quic_handle_frames(ngx_connection_t *c, ngx_quic_header_t *pkt)
     }
 
     if (do_close) {
-        qc->draining = 1;
         ngx_post_event(&qc->close, &ngx_posted_events);
     }
 
-    if (pkt->path != qc->path && nonprobing) {
+    if (pkt->path != qc->path && nonprobing && !qc->draining) {
 
         /*
          * RFC 9000, 9.2.  Initiating Connection Migration
