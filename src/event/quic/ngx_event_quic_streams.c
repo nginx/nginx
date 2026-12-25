@@ -37,6 +37,7 @@ static ngx_int_t ngx_quic_close_stream(ngx_quic_stream_t *qs);
 static ngx_int_t ngx_quic_can_shutdown(ngx_connection_t *c);
 static ngx_int_t ngx_quic_control_flow(ngx_quic_stream_t *qs, uint64_t last);
 static ngx_int_t ngx_quic_update_flow(ngx_quic_stream_t *qs, uint64_t last);
+static void ngx_quic_tune_recv_window(ngx_quic_stream_t *qs);
 static ngx_int_t ngx_quic_update_max_stream_data(ngx_quic_stream_t *qs);
 static ngx_int_t ngx_quic_update_max_data(ngx_connection_t *c);
 static void ngx_quic_set_event(ngx_event_t *ev);
@@ -650,6 +651,40 @@ ngx_quic_do_init_streams(ngx_connection_t *c)
 }
 
 
+void
+ngx_quic_pull_streams(ngx_event_t *ev)
+{
+    ngx_event_t            *wev;
+    ngx_queue_t            *q;
+    ngx_connection_t       *c;
+    ngx_quic_stream_t      *qs;
+    ngx_quic_connection_t  *qc;
+
+    c = ev->data;
+
+    ngx_log_debug0(NGX_LOG_DEBUG_EVENT, c->log, 0, "quic pull streams");
+
+    qc = ngx_quic_get_connection(c);
+
+    while (!qc->closing
+           && !ngx_queue_empty(&qc->streams.blocked)
+           && qc->streams.sent - qc->streams.acked < 2 * qc->congestion.window)
+    {
+        q = ngx_queue_head(&qc->streams.blocked);
+        qs = ngx_queue_data(q, ngx_quic_stream_t, queue);
+
+        ngx_queue_remove(q);
+        qs->blocked = 0;
+
+        if (qs->connection) {
+            wev = qs->connection->write;
+            wev->ready = 1;
+            wev->handler(wev);
+        }
+    }
+}
+
+
 static ngx_quic_stream_t *
 ngx_quic_create_stream(ngx_connection_t *c, uint64_t id)
 {
@@ -805,6 +840,8 @@ ngx_quic_create_stream(ngx_connection_t *c, uint64_t id)
     }
 
     qs->recv_window = qs->recv_max_data;
+    qs->recv_time = ngx_current_msec;
+    qs->recv_drained = ngx_current_msec;
 
     cln = ngx_pool_cleanup_add(pool, 0);
     if (cln == NULL) {
@@ -897,6 +934,10 @@ ngx_quic_stream_recv(ngx_connection_t *c, u_char *buf, size_t size)
 
     ngx_quic_free_chain(pc, in);
 
+    if ((size_t) len < size) {
+        qs->recv_drained = ngx_current_msec;
+    }
+
     if (len == 0) {
         rev->ready = 0;
 
@@ -957,7 +998,7 @@ ngx_quic_stream_send(ngx_connection_t *c, u_char *buf, size_t size)
 static ngx_chain_t *
 ngx_quic_stream_send_chain(ngx_connection_t *c, ngx_chain_t *in, off_t limit)
 {
-    uint64_t                n, flow;
+    uint64_t                n, flow1, flow2, flow;
     ngx_event_t            *wev;
     ngx_connection_t       *pc;
     ngx_quic_stream_t      *qs;
@@ -977,9 +1018,20 @@ ngx_quic_stream_send_chain(ngx_connection_t *c, ngx_chain_t *in, off_t limit)
 
     qs->send_state = NGX_QUIC_STREAM_SEND_SEND;
 
-    flow = qs->acked + qc->conf->stream_buffer_size - qs->sent;
+    flow1 = qc->streams.sent - qc->streams.acked >= 2 * qc->congestion.window
+            ? 0
+            : qc->streams.acked + 2 * qc->congestion.window - qc->streams.sent;
+
+    flow2 = qs->acked + qc->conf->stream_buffer_size - qs->sent;
+
+    flow = ngx_min(flow1, flow2);
 
     if (flow == 0) {
+        if (flow2 > 0 && !qs->blocked) {
+            ngx_queue_insert_tail(&qc->streams.blocked, &qs->queue);
+            qs->blocked = 1;
+        }
+
         wev->ready = 0;
         return in;
     }
@@ -1001,6 +1053,11 @@ ngx_quic_stream_send_chain(ngx_connection_t *c, ngx_chain_t *in, off_t limit)
     qc->streams.sent += n;
 
     if (flow == n) {
+        if (flow2 > n && !qs->blocked) {
+            ngx_queue_insert_tail(&qc->streams.blocked, &qs->queue);
+            qs->blocked = 1;
+        }
+
         wev->ready = 0;
     }
 
@@ -1154,6 +1211,12 @@ ngx_quic_close_stream(ngx_quic_stream_t *qs)
         {
             return NGX_OK;
         }
+
+        /* release connection flow control credit held by unread data */
+
+        if (ngx_quic_update_flow(qs, qs->recv_last) != NGX_OK) {
+            return NGX_ERROR;
+        }
     }
 
     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, pc->log, 0,
@@ -1161,6 +1224,11 @@ ngx_quic_close_stream(ngx_quic_stream_t *qs)
 
     ngx_quic_free_buffer(pc, &qs->send);
     ngx_quic_free_buffer(pc, &qs->recv);
+
+    if (qs->blocked) {
+        ngx_queue_remove(&qs->queue);
+        qs->blocked = 0;
+    }
 
     ngx_rbtree_delete(&qc->streams.tree, &qs->node);
     ngx_queue_insert_tail(&qc->streams.free, &qs->queue);
@@ -1239,6 +1307,7 @@ ngx_quic_handle_stream_frame(ngx_connection_t *c, ngx_quic_header_t *pkt,
     ngx_quic_frame_t *frame)
 {
     uint64_t                  last;
+    ngx_event_t              *rev;
     ngx_quic_stream_t        *qs;
     ngx_quic_connection_t    *qc;
     ngx_quic_stream_frame_t  *f;
@@ -1315,7 +1384,13 @@ ngx_quic_handle_stream_frame(ngx_connection_t *c, ngx_quic_header_t *pkt,
     }
 
     if (f->offset <= qs->recv_offset) {
-        ngx_quic_set_event(qs->connection->read);
+        rev = qs->connection->read;
+
+        if (!rev->ready) {
+            qs->recv_drained = ngx_current_msec;
+        }
+
+        ngx_quic_set_event(rev);
     }
 
     return NGX_OK;
@@ -1592,7 +1667,6 @@ ngx_quic_handle_max_streams_frame(ngx_connection_t *c,
 void
 ngx_quic_handle_stream_ack(ngx_connection_t *c, ngx_quic_frame_t *f)
 {
-    uint64_t                acked;
     ngx_quic_stream_t      *qs;
     ngx_quic_connection_t  *qc;
 
@@ -1622,8 +1696,8 @@ ngx_quic_handle_stream_ack(ngx_connection_t *c, ngx_quic_frame_t *f)
             return;
         }
 
-        acked = qs->acked;
         qs->acked += f->u.stream.length;
+        qc->streams.acked += f->u.stream.length;
 
         if (f->u.stream.fin) {
             qs->fin_acked = 1;
@@ -1640,11 +1714,18 @@ ngx_quic_handle_stream_ack(ngx_connection_t *c, ngx_quic_frame_t *f)
                        qs->id, f->u.stream.length, f->u.stream.fin,
                        qs->sent - qs->acked);
 
-        if (qs->connection
-            && qs->sent - acked == qc->conf->stream_buffer_size
-            && f->u.stream.length > 0)
+        if (f->u.stream.length > 0
+            && qs->connection
+            && qs->connection->write->active
+            && !qs->connection->write->ready
+            && !qs->blocked)
         {
-            ngx_quic_set_event(qs->connection->write);
+            ngx_queue_insert_tail(&qc->streams.blocked, &qs->queue);
+            qs->blocked = 1;
+        }
+
+        if (!ngx_queue_empty(&qc->streams.blocked)) {
+            ngx_post_event(&qc->pull, &ngx_posted_events);
         }
 
         break;
@@ -1720,24 +1801,80 @@ ngx_quic_update_flow(ngx_quic_stream_t *qs, uint64_t last)
                    "quic stream id:0x%xL flow update %uL", qs->id, last);
 
     qs->recv_offset += len;
+    qc->streams.recv_offset += len;
 
-    if (qs->recv_max_data <= qs->recv_offset + qs->recv_window / 2) {
+    if (qs->recv_offset - qs->recv_tuned >= qs->recv_window / 2) {
+        ngx_quic_tune_recv_window(qs);
+    }
+
+    if (qs->recv_max_data
+        <= qs->recv_offset + qs->recv_window - qs->recv_window / 8)
+    {
         if (ngx_quic_update_max_stream_data(qs) != NGX_OK) {
             return NGX_ERROR;
         }
+
+        /* back the new stream credit with connection credit */
+
+        return ngx_quic_update_max_data(pc);
     }
 
-    qc->streams.recv_offset += len;
-
     if (qc->streams.recv_max_data
-        <= qc->streams.recv_offset + qc->streams.recv_window / 2)
+        <= qc->streams.recv_offset + qc->streams.recv_window
+           - qc->streams.recv_window / 8)
     {
-        if (ngx_quic_update_max_data(pc) != NGX_OK) {
-            return NGX_ERROR;
-        }
+        return ngx_quic_update_max_data(pc);
     }
 
     return NGX_OK;
+}
+
+
+static void
+ngx_quic_tune_recv_window(ngx_quic_stream_t *qs)
+{
+    uint64_t                window, limit;
+    ngx_msec_t              rtt, now;
+    ngx_quic_connection_t  *qc;
+
+    if (qs->recv_state != NGX_QUIC_STREAM_RECV_RECV) {
+        return;
+    }
+
+    qc = ngx_quic_get_connection(qs->parent);
+
+    now = ngx_current_msec;
+    rtt = ngx_max(qc->avg_rtt, 1);
+    window = qs->recv_window;
+
+    if (now - qs->recv_drained >= 2 * rtt) {
+        /* reading is slower than receiving */
+        window /= 2;
+
+    } else if (now - qs->recv_time < 2 * rtt) {
+        /* the window is consumed faster than in two rtt */
+        window *= 2;
+    }
+
+    /* leave connection credit for new streams */
+
+    if (qc->streams.recv_window > qc->conf->stream_recv_window) {
+        limit = qc->streams.recv_window - qc->conf->stream_recv_window;
+        window = ngx_min(window, limit);
+    }
+
+    window = ngx_max(window, qc->conf->stream_recv_window);
+
+    if (window != qs->recv_window) {
+        ngx_log_debug2(NGX_LOG_DEBUG_EVENT, qs->parent->log, 0,
+                       "quic stream id:0x%xL recv window:%uL",
+                       qs->id, window);
+
+        qs->recv_window = window;
+    }
+
+    qs->recv_time = now;
+    qs->recv_tuned = qs->recv_offset;
 }
 
 
@@ -1758,7 +1895,7 @@ ngx_quic_update_max_stream_data(ngx_quic_stream_t *qs)
 
     recv_max_data = qs->recv_offset + qs->recv_window;
 
-    if (qs->recv_max_data == recv_max_data) {
+    if (recv_max_data <= qs->recv_max_data) {
         return NGX_OK;
     }
 
