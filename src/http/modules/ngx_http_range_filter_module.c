@@ -147,6 +147,7 @@ static ngx_int_t
 ngx_http_range_header_filter(ngx_http_request_t *r)
 {
     time_t                        if_range_time;
+    ngx_int_t                     rc;
     ngx_str_t                    *if_range, *etag;
     ngx_uint_t                    ranges;
     ngx_http_core_loc_conf_t     *clcf;
@@ -229,16 +230,32 @@ parse:
     switch (ngx_http_range_parse(r, ctx, ranges)) {
 
     case NGX_OK:
-        ngx_http_set_ctx(r, ctx, ngx_http_range_body_filter_module);
-
-        r->headers_out.status = NGX_HTTP_PARTIAL_CONTENT;
-        r->headers_out.status_line.len = 0;
-
         if (ctx->ranges.nelts == 1) {
+            ngx_http_set_ctx(r, ctx, ngx_http_range_body_filter_module);
+
+            r->headers_out.status = NGX_HTTP_PARTIAL_CONTENT;
+            r->headers_out.status_line.len = 0;
+
             return ngx_http_range_singlepart_header(r, ctx);
         }
 
-        return ngx_http_range_multipart_header(r, ctx);
+        rc = ngx_http_range_multipart_header(r, ctx);
+
+        if (rc == NGX_OK) {
+            ngx_http_set_ctx(r, ctx, ngx_http_range_body_filter_module);
+
+            r->headers_out.status = NGX_HTTP_PARTIAL_CONTENT;
+            r->headers_out.status_line.len = 0;
+
+            return ngx_http_next_header_filter(r);
+        }
+
+        if (rc == NGX_ERROR) {
+            return NGX_ERROR;
+        }
+
+        /* NGX_DECLINED */
+        break;
 
     case NGX_HTTP_RANGE_NOT_SATISFIABLE:
         return ngx_http_range_not_satisfiable(r);
@@ -411,13 +428,11 @@ ngx_http_range_parse(ngx_http_request_t *r, ngx_http_range_filter_ctx_t *ctx,
         return NGX_DECLINED;
     }
 
-    if (max_ranges == NGX_MAX_INT32_VALUE) {
-        size += ctx->ranges.nelts * 256;
-        content_length += 4096;
-
-        if (size > content_length) {
-            return NGX_DECLINED;
-        }
+    if (max_ranges == NGX_MAX_INT32_VALUE
+        && ctx->ranges.nelts > 16
+        && (off_t) (ctx->ranges.nelts - 16) > (content_length - size) / 256)
+    {
+        return NGX_DECLINED;
     }
 
     return NGX_OK;
@@ -545,6 +560,47 @@ ngx_http_range_multipart_header(ngx_http_request_t *r,
                                    - ctx->boundary_header.data;
     }
 
+    /* the size of the last boundary CRLF "--0123456789--" CRLF */
+
+    len = sizeof(CRLF "--") - 1 + NGX_ATOMIC_T_LEN + sizeof("--" CRLF) - 1;
+
+    range = ctx->ranges.elts;
+    for (i = 0; i < ctx->ranges.nelts; i++) {
+
+        /* the size of the range: "SSSS-EEEE/TTTT" CRLF CRLF */
+
+        range[i].content_range.data =
+                               ngx_pnalloc(r->pool, 3 * NGX_OFF_T_LEN + 2 + 4);
+
+        if (range[i].content_range.data == NULL) {
+            return NGX_ERROR;
+        }
+
+        range[i].content_range.len = ngx_sprintf(range[i].content_range.data,
+                                               "%O-%O/%O" CRLF CRLF,
+                                               range[i].start, range[i].end - 1,
+                                               r->headers_out.content_length_n)
+                                     - range[i].content_range.data;
+
+        if ((off_t) ctx->boundary_header.len > NGX_MAX_OFF_T_VALUE - len) {
+            return NGX_DECLINED;
+        }
+
+        len += (off_t) ctx->boundary_header.len;
+
+        if ((off_t) range[i].content_range.len > NGX_MAX_OFF_T_VALUE - len) {
+            return NGX_DECLINED;
+        }
+
+        len += (off_t) range[i].content_range.len;
+
+        if (range[i].end - range[i].start > NGX_MAX_OFF_T_VALUE - len) {
+            return NGX_DECLINED;
+        }
+
+        len += range[i].end - range[i].start;
+    }
+
     r->headers_out.content_type.data =
         ngx_pnalloc(r->pool,
                     sizeof("Content-Type: multipart/byteranges; boundary=") - 1
@@ -568,32 +624,6 @@ ngx_http_range_multipart_header(ngx_http_request_t *r,
 
     r->headers_out.charset.len = 0;
 
-    /* the size of the last boundary CRLF "--0123456789--" CRLF */
-
-    len = sizeof(CRLF "--") - 1 + NGX_ATOMIC_T_LEN + sizeof("--" CRLF) - 1;
-
-    range = ctx->ranges.elts;
-    for (i = 0; i < ctx->ranges.nelts; i++) {
-
-        /* the size of the range: "SSSS-EEEE/TTTT" CRLF CRLF */
-
-        range[i].content_range.data =
-                               ngx_pnalloc(r->pool, 3 * NGX_OFF_T_LEN + 2 + 4);
-
-        if (range[i].content_range.data == NULL) {
-            return NGX_ERROR;
-        }
-
-        range[i].content_range.len = ngx_sprintf(range[i].content_range.data,
-                                               "%O-%O/%O" CRLF CRLF,
-                                               range[i].start, range[i].end - 1,
-                                               r->headers_out.content_length_n)
-                                     - range[i].content_range.data;
-
-        len += ctx->boundary_header.len + range[i].content_range.len
-                                             + (range[i].end - range[i].start);
-    }
-
     r->headers_out.content_length_n = len;
 
     if (r->headers_out.content_length) {
@@ -606,7 +636,7 @@ ngx_http_range_multipart_header(ngx_http_request_t *r,
         r->headers_out.content_range = NULL;
     }
 
-    return ngx_http_next_header_filter(r);
+    return NGX_OK;
 }
 
 
