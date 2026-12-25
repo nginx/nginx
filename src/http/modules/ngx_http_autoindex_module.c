@@ -63,6 +63,8 @@ static ngx_int_t ngx_http_autoindex_jsonp_callback(ngx_http_request_t *r,
     ngx_str_t *callback);
 static ngx_buf_t *ngx_http_autoindex_xml(ngx_http_request_t *r,
     ngx_array_t *entries);
+static uintptr_t ngx_http_autoindex_escape_xml(u_char *dst, u_char *src,
+    size_t size);
 
 static int ngx_libc_cdecl ngx_http_autoindex_cmp_entries(const void *one,
     const void *two);
@@ -881,8 +883,9 @@ ngx_http_autoindex_xml(ngx_http_request_t *r, ngx_array_t *entries)
     entry = entries->elts;
 
     for (i = 0; i < entries->nelts; i++) {
-        entry[i].escape = ngx_escape_html(NULL, entry[i].name.data,
-                                          entry[i].name.len);
+        entry[i].escape = ngx_http_autoindex_escape_xml(NULL,
+                                                        entry[i].name.data,
+                                                        entry[i].name.len);
 
         entry_len = sizeof("<directory></directory>" CRLF) - 1
                   + entry[i].name.len + entry[i].escape
@@ -939,8 +942,9 @@ ngx_http_autoindex_xml(ngx_http_request_t *r, ngx_array_t *entries)
         *b->last++ = '"'; *b->last++ = '>';
 
         if (entry[i].escape) {
-            b->last = (u_char *) ngx_escape_html(b->last, entry[i].name.data,
-                                                 entry[i].name.len);
+            b->last = (u_char *) ngx_http_autoindex_escape_xml(b->last,
+                                                         entry[i].name.data,
+                                                         entry[i].name.len);
         } else {
             b->last = ngx_cpymem(b->last, entry[i].name.data,
                                  entry[i].name.len);
@@ -958,6 +962,109 @@ ngx_http_autoindex_xml(ngx_http_request_t *r, ngx_array_t *entries)
     b->last = ngx_cpymem(b->last, tail, sizeof(tail) - 1);
 
     return b;
+}
+
+
+/*
+ * Control characters other than tab, line feed and carriage return
+ * are not allowed in XML 1.0 documents, not even as character
+ * references, so they are replaced with U+FFFD REPLACEMENT CHARACTER
+ */
+
+static uintptr_t
+ngx_http_autoindex_escape_xml(u_char *dst, u_char *src, size_t size)
+{
+    u_char      ch;
+    ngx_uint_t  len;
+
+    if (dst == NULL) {
+
+        len = 0;
+
+        while (size) {
+            ch = *src++;
+
+            switch (ch) {
+
+            case '<':
+                len += sizeof("&lt;") - 2;
+                break;
+
+            case '>':
+                len += sizeof("&gt;") - 2;
+                break;
+
+            case '&':
+                len += sizeof("&amp;") - 2;
+                break;
+
+            case '"':
+                len += sizeof("&quot;") - 2;
+                break;
+
+            case '\t':
+            case LF:
+            case CR:
+                break;
+
+            default:
+                if (ch < 0x20) {
+                    len += sizeof("\xef\xbf\xbd") - 2;
+                }
+
+                break;
+            }
+
+            size--;
+        }
+
+        return (uintptr_t) len;
+    }
+
+    while (size) {
+        ch = *src++;
+
+        switch (ch) {
+
+        case '<':
+            *dst++ = '&'; *dst++ = 'l'; *dst++ = 't'; *dst++ = ';';
+            break;
+
+        case '>':
+            *dst++ = '&'; *dst++ = 'g'; *dst++ = 't'; *dst++ = ';';
+            break;
+
+        case '&':
+            *dst++ = '&'; *dst++ = 'a'; *dst++ = 'm'; *dst++ = 'p';
+            *dst++ = ';';
+            break;
+
+        case '"':
+            *dst++ = '&'; *dst++ = 'q'; *dst++ = 'u'; *dst++ = 'o';
+            *dst++ = 't'; *dst++ = ';';
+            break;
+
+        case '\t':
+        case LF:
+        case CR:
+            *dst++ = ch;
+            break;
+
+        default:
+            if (ch < 0x20) {
+                *dst++ = 0xef; *dst++ = 0xbf; *dst++ = 0xbd;
+
+            } else {
+                *dst++ = ch;
+            }
+
+            break;
+        }
+
+        size--;
+    }
+
+    return (uintptr_t) dst;
 }
 
 
