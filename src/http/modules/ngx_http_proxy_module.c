@@ -57,6 +57,8 @@ typedef struct {
 } ngx_http_proxy_cookie_flags_t;
 
 
+static ngx_uint_t ngx_http_proxy_connection_option(ngx_http_request_t *r,
+    ngx_table_elt_t *header);
 static ngx_int_t ngx_http_proxy_create_request(ngx_http_request_t *r);
 static ngx_int_t ngx_http_proxy_reinit_request(ngx_http_request_t *r);
 static ngx_int_t ngx_http_proxy_body_output_filter(void *data, ngx_chain_t *in);
@@ -1180,6 +1182,73 @@ ngx_http_proxy_create_key(ngx_http_request_t *r)
 #endif
 
 
+
+/*
+ * RFC 9110, Section 7.6.1: an intermediary must remove any header
+ * field whose name matches a connection-option in the received
+ * Connection field before forwarding the message.
+ */
+static ngx_uint_t
+ngx_http_proxy_connection_option(ngx_http_request_t *r,
+    ngx_table_elt_t *header)
+{
+    u_char            *p, *last, *start, *end;
+    ngx_uint_t         i;
+    ngx_list_part_t   *part;
+    ngx_table_elt_t   *h;
+
+    part = &r->headers_in.headers.part;
+    h = part->elts;
+
+    for (i = 0; /* void */; i++) {
+
+        if (i >= part->nelts) {
+            if (part->next == NULL) {
+                break;
+            }
+
+            part = part->next;
+            h = part->elts;
+            i = 0;
+        }
+
+        if (h[i].key.len != sizeof("Connection") - 1
+            || ngx_strncasecmp(h[i].key.data, (u_char *) "Connection",
+                               sizeof("Connection") - 1) != 0)
+        {
+            continue;
+        }
+
+        p = h[i].value.data;
+        last = p + h[i].value.len;
+
+        while (p < last) {
+
+            while (p < last && (*p == ' ' || *p == '\t' || *p == ',')) {
+                p++;
+            }
+
+            start = p;
+
+            while (p < last && *p != ',' && *p != ' ' && *p != '\t') {
+                p++;
+            }
+
+            end = p;
+
+            if (end - start == (ssize_t) header->key.len
+                && ngx_strncasecmp(start, header->key.data,
+                                   header->key.len) == 0)
+            {
+                return 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+
 static ngx_int_t
 ngx_http_proxy_create_request(ngx_http_request_t *r)
 {
@@ -1359,7 +1428,8 @@ ngx_http_proxy_create_request(ngx_http_request_t *r)
             }
 
             if (ngx_hash_find(&headers->hash, header[i].hash,
-                              header[i].lowcase_key, header[i].key.len))
+                              header[i].lowcase_key, header[i].key.len)
+                || ngx_http_proxy_connection_option(r, &header[i]))
             {
                 continue;
             }
@@ -1518,7 +1588,8 @@ ngx_http_proxy_create_request(ngx_http_request_t *r)
             }
 
             if (ngx_hash_find(&headers->hash, header[i].hash,
-                              header[i].lowcase_key, header[i].key.len))
+                              header[i].lowcase_key, header[i].key.len)
+                || ngx_http_proxy_connection_option(r, &header[i]))
             {
                 continue;
             }
