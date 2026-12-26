@@ -1830,6 +1830,7 @@ ngx_http_proxy_process_status_line(ngx_http_request_t *r)
 
         if (r->cache) {
             r->http_version = NGX_HTTP_VERSION_9;
+            r->keepalive = 0;
             return NGX_OK;
         }
 
@@ -1844,7 +1845,13 @@ ngx_http_proxy_process_status_line(ngx_http_request_t *r)
         }
 #endif
 
+        /*
+         * an HTTP/0.9 response has no framing, its end
+         * can only be indicated by closing the connection
+         */
+
         r->http_version = NGX_HTTP_VERSION_9;
+        r->keepalive = 0;
         u->state->status = NGX_HTTP_OK;
         u->headers_in.connection_close = 1;
 
