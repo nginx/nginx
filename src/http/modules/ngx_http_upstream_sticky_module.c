@@ -110,6 +110,8 @@ static ngx_int_t ngx_http_upstream_sticky_get_id(
     ngx_array_t *vars, ngx_str_t *id);
 static void ngx_http_upstream_sticky_sess_init_key(ngx_str_t *sess_id,
     ngx_http_upstream_sticky_sess_key_t *key);
+static void ngx_http_upstream_sticky_set_hint(ngx_peer_connection_t *pc,
+    ngx_http_upstream_sticky_peer_data_t *stp, ngx_str_t *sid);
 static ngx_int_t ngx_http_upstream_sticky_get_peer(ngx_peer_connection_t *pc,
     void *data);
 static void ngx_http_upstream_sticky_free_peer(ngx_peer_connection_t *pc,
@@ -243,9 +245,11 @@ ngx_http_upstream_sticky_init_peer(ngx_http_request_t *r,
     ngx_http_upstream_srv_conf_t *us)
 {
     ngx_int_t                              rc;
+    ngx_str_t                              sid, *hint;
     ngx_http_upstream_t                   *u;
     ngx_http_upstream_sticky_srv_conf_t   *stcf;
     ngx_http_upstream_sticky_peer_data_t  *stp;
+    u_char                                 sid_data[NGX_HTTP_UPSTREAM_SID_LEN];
 
     stcf = ngx_http_conf_upstream_srv_conf(us, ngx_http_upstream_sticky_module);
 
@@ -286,6 +290,18 @@ ngx_http_upstream_sticky_init_peer(ngx_http_request_t *r,
     }
 
     ngx_http_upstream_sticky_get_id(stcf, r, stcf->lookup_vars, &stp->id);
+
+    hint = u->peer.hint;
+
+    sid.data = sid_data;
+    ngx_http_upstream_sticky_set_hint(&u->peer, stp, &sid);
+
+    if (u->peer.hint && (us->flags & NGX_HTTP_UPSTREAM_MODIFY)) {
+        u->peer.tries += ngx_http_upstream_rr_draining_tries(us->peer.data,
+                                                             u->peer.hint);
+    }
+
+    u->peer.hint = hint;
 
     return NGX_OK;
 }
@@ -336,17 +352,13 @@ ngx_http_upstream_sticky_sess_init_key(ngx_str_t *sess_id,
 }
 
 
-static ngx_int_t
-ngx_http_upstream_sticky_get_peer(ngx_peer_connection_t *pc, void *data)
+static void
+ngx_http_upstream_sticky_set_hint(ngx_peer_connection_t *pc,
+    ngx_http_upstream_sticky_peer_data_t *stp, ngx_str_t *sid)
 {
-    ngx_http_upstream_sticky_peer_data_t  *stp = data;
-
-    ngx_int_t                              rc;
-    ngx_str_t                              sid;
     ngx_http_upstream_sticky_sess_t       *sess;
     ngx_http_upstream_sticky_sess_key_t    key;
     ngx_http_upstream_sticky_sess_node_t  *sn;
-    u_char                                 sid_data[NGX_HTTP_UPSTREAM_SID_LEN];
 
     if (pc->hint == NULL && stp->conf->shm_zone && stp->id.len) {
 
@@ -364,14 +376,13 @@ ngx_http_upstream_sticky_get_peer(ngx_peer_connection_t *pc, void *data)
                            "sticky: session \"%V\" not found", &stp->id);
 
         } else {
-            ngx_memcpy(sid_data, sn->sid, sn->sid_len);
-            sid.len = sn->sid_len;
-            sid.data = sid_data;
-            pc->hint = &sid;
+            ngx_memcpy(sid->data, sn->sid, sn->sid_len);
+            sid->len = sn->sid_len;
+            pc->hint = sid;
 
             ngx_log_debug2(NGX_LOG_DEBUG_HTTP, pc->log, 0,
                            "sticky: session \"%V\", SID \"%V\"",
-                           &stp->id, &sid);
+                           &stp->id, sid);
         }
 
         ngx_shmtx_unlock(&sess->shpool->mutex);
@@ -382,6 +393,20 @@ ngx_http_upstream_sticky_get_peer(ngx_peer_connection_t *pc, void *data)
 
         pc->hint = &stp->id;
     }
+}
+
+
+static ngx_int_t
+ngx_http_upstream_sticky_get_peer(ngx_peer_connection_t *pc, void *data)
+{
+    ngx_http_upstream_sticky_peer_data_t  *stp = data;
+
+    ngx_int_t  rc;
+    ngx_str_t  sid;
+    u_char     sid_data[NGX_HTTP_UPSTREAM_SID_LEN];
+
+    sid.data = sid_data;
+    ngx_http_upstream_sticky_set_hint(pc, stp, &sid);
 
     rc = stp->original_get_peer(pc, stp->original_data);
 
