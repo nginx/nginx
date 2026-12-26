@@ -664,6 +664,60 @@ destination_done:
         }
     }
 
+    if (r->valid_location && !clcf->named && !clcf->noname
+#if (NGX_PCRE)
+        && clcf->regex == NULL
+#endif
+        && clcf->predicate == 0 && clcf->name.len > 1)
+    {
+        len = clcf->name.len;
+
+        if (clcf->exact_match) {
+
+            if (duri.len != len
+                || ngx_filename_cmp(duri.data, clcf->name.data, len) != 0)
+            {
+                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                              "\"Destination\" URI \"%V\" must be "
+                              "within location prefix",
+                              &dest->value);
+                return NGX_HTTP_BAD_REQUEST;
+            }
+
+        } else if (clcf->name.data[len - 1] == '/') {
+
+            if (!((duri.len == len - 1
+                   && ngx_filename_cmp(duri.data, clcf->name.data,
+                                       len - 1) == 0)
+                  || (duri.len >= len
+                      && ngx_filename_cmp(duri.data, clcf->name.data,
+                                          len) == 0)))
+            {
+                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                              "\"Destination\" URI \"%V\" must be "
+                              "within location prefix",
+                              &dest->value);
+                return NGX_HTTP_BAD_REQUEST;
+            }
+
+        } else {
+
+            if (!((duri.len == len
+                   && ngx_filename_cmp(duri.data, clcf->name.data,
+                                       len) == 0)
+                  || (duri.len > len && duri.data[len] == '/'
+                      && ngx_filename_cmp(duri.data, clcf->name.data,
+                                          len) == 0)))
+            {
+                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                              "\"Destination\" URI \"%V\" must be "
+                              "within location prefix",
+                              &dest->value);
+                return NGX_HTTP_BAD_REQUEST;
+            }
+        }
+    }
+
     depth = ngx_http_dav_depth(r, NGX_HTTP_DAV_INFINITY_DEPTH);
 
     if (depth != NGX_HTTP_DAV_INFINITY_DEPTH) {
