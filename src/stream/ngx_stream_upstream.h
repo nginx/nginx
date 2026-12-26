@@ -149,6 +149,10 @@ typedef struct {
     ngx_stream_upstream_srv_conf_t    *upstream;
     ngx_stream_upstream_resolved_t    *resolved;
     ngx_stream_upstream_state_t       *state;
+
+    ngx_event_t                        connect_event;
+    ngx_msec_t                         connect_delay;
+
     unsigned                           connected:1;
     unsigned                           proxy_protocol:2;
     unsigned                           half_closed:1;

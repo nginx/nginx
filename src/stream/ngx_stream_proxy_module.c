@@ -20,9 +20,18 @@ typedef struct {
 
 
 typedef struct {
+    ngx_msec_t                       delay;
+    ngx_msec_t                       jitter;
+    ngx_msec_t                       max;
+    ngx_flag_t                       exponent;
+} ngx_stream_proxy_delay_t;
+
+
+typedef struct {
     ngx_msec_t                       connect_timeout;
     ngx_msec_t                       timeout;
     ngx_msec_t                       next_upstream_timeout;
+    ngx_stream_proxy_delay_t          *next_upstream_delay;
     size_t                           buffer_size;
     ngx_stream_complex_value_t      *upload_rate;
     ngx_stream_complex_value_t      *download_rate;
@@ -83,6 +92,7 @@ static void ngx_stream_proxy_process(ngx_stream_session_t *s,
 static ngx_int_t ngx_stream_proxy_test_finalize(ngx_stream_session_t *s,
     ngx_uint_t from_upstream);
 static void ngx_stream_proxy_next_upstream(ngx_stream_session_t *s);
+static void ngx_stream_proxy_delay_handler(ngx_event_t *ev);
 static void ngx_stream_proxy_finalize(ngx_stream_session_t *s, ngx_uint_t rc);
 static u_char *ngx_stream_proxy_log_error(ngx_log_t *log, u_char *buf,
     size_t len);
@@ -94,6 +104,8 @@ static char *ngx_stream_proxy_pass(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf);
 static char *ngx_stream_proxy_bind(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf);
+static char *ngx_stream_proxy_next_upstream_delay(ngx_conf_t *cf,
+    ngx_command_t *cmd, void *conf);
 
 #if (NGX_STREAM_SSL)
 
@@ -272,6 +284,13 @@ static ngx_command_t  ngx_stream_proxy_commands[] = {
       ngx_conf_set_msec_slot,
       NGX_STREAM_SRV_CONF_OFFSET,
       offsetof(ngx_stream_proxy_srv_conf_t, next_upstream_timeout),
+      NULL },
+
+    { ngx_string("proxy_next_upstream_delay"),
+      NGX_STREAM_MAIN_CONF|NGX_STREAM_SRV_CONF|NGX_CONF_1MORE,
+      ngx_stream_proxy_next_upstream_delay,
+      NGX_STREAM_SRV_CONF_OFFSET,
+      0,
       NULL },
 
     { ngx_string("proxy_protocol"),
@@ -636,6 +655,7 @@ found:
     }
 
     u->peer.start_time = ngx_current_msec;
+    u->connect_delay = 0;
 
     if (pscf->next_upstream_tries
         && u->peer.tries > pscf->next_upstream_tries)
@@ -770,7 +790,7 @@ ngx_stream_proxy_connect(ngx_stream_session_t *s)
     u->connected = 0;
     u->proxy_protocol = pscf->proxy_protocol;
 
-    if (u->state) {
+    if (u->state && u->state->response_time == (ngx_msec_t) -1) {
         u->state->response_time = ngx_current_msec - u->start_time;
     }
 
@@ -1716,6 +1736,7 @@ ngx_stream_proxy_resolve_handler(ngx_resolver_ctx_t *ctx)
     ur->ctx = NULL;
 
     u->peer.start_time = ngx_current_msec;
+    u->connect_delay = 0;
 
     pscf = ngx_stream_get_module_srv_conf(s, ngx_stream_proxy_module);
 
@@ -2232,10 +2253,11 @@ ngx_stream_proxy_test_finalize(ngx_stream_session_t *s,
 static void
 ngx_stream_proxy_next_upstream(ngx_stream_session_t *s)
 {
-    ngx_msec_t                    timeout;
+    ngx_msec_t                    delay, jitter, timeout;
     ngx_connection_t             *pc;
     ngx_stream_upstream_t        *u;
     ngx_stream_proxy_srv_conf_t  *pscf;
+    ngx_stream_proxy_delay_t     *ud;
 
     ngx_log_debug0(NGX_LOG_DEBUG_STREAM, s->connection->log, 0,
                    "stream proxy next upstream");
@@ -2263,9 +2285,37 @@ ngx_stream_proxy_next_upstream(ngx_stream_session_t *s)
 
     timeout = pscf->next_upstream_timeout;
 
+    /* compute the upcoming delay and add it to the timeout check */
+
+    delay = 0;
+    ud = pscf->next_upstream_delay;
+
+    if (ud) {
+
+        if (ud->exponent && u->connect_delay) {
+            delay = u->connect_delay * 2;
+        } else {
+            delay = ud->delay;
+        }
+
+        if (ud->max) {
+            delay = ngx_min(delay, ud->max);
+        }
+
+        if (ud->jitter) {
+            jitter = (ngx_msec_t) ngx_random() % (ud->jitter + 1);
+            delay += jitter;
+
+            if (ud->max) {
+                delay = ngx_min(delay, ud->max);
+            }
+        }
+    }
+
     if (u->peer.tries == 0
         || !pscf->next_upstream
-        || (timeout && ngx_current_msec - u->peer.start_time >= timeout))
+        || (timeout && ngx_current_msec - u->peer.start_time + delay
+            >= timeout))
     {
         ngx_stream_proxy_finalize(s, NGX_STREAM_BAD_GATEWAY);
         return;
@@ -2291,7 +2341,54 @@ ngx_stream_proxy_next_upstream(ngx_stream_session_t *s)
         u->peer.connection = NULL;
     }
 
+    if (ud) {
+
+        /* finalize response_time before the delay */
+
+        if (u->state && u->state->response_time == (ngx_msec_t) -1) {
+            u->state->response_time = ngx_current_msec - u->start_time;
+        }
+
+        u->connect_delay = delay;
+
+        u->connect_event.handler = ngx_stream_proxy_delay_handler;
+        u->connect_event.data = s;
+        u->connect_event.log = s->connection->log;
+
+        ngx_add_timer(&u->connect_event, delay);
+
+        return;
+    }
+
     ngx_stream_proxy_connect(s);
+}
+
+
+static void
+ngx_stream_proxy_delay_handler(ngx_event_t *ev)
+{
+    ngx_msec_t                    timeout;
+    ngx_stream_session_t         *s;
+    ngx_stream_upstream_t        *u;
+    ngx_stream_proxy_srv_conf_t  *pscf;
+
+    s = ev->data;
+    u = s->upstream;
+
+    ev->timedout = 0;
+
+    ngx_log_debug0(NGX_LOG_DEBUG_STREAM, s->connection->log, 0,
+                   "stream proxy upstream delay");
+
+    pscf = ngx_stream_get_module_srv_conf(s, ngx_stream_proxy_module);
+
+    timeout = pscf->next_upstream_timeout;
+
+    if (timeout && ngx_current_msec - u->peer.start_time >= timeout) {
+        ngx_stream_proxy_finalize(s, NGX_STREAM_BAD_GATEWAY);
+    } else {
+        ngx_stream_proxy_connect(s);
+    }
 }
 
 
@@ -2309,6 +2406,10 @@ ngx_stream_proxy_finalize(ngx_stream_session_t *s, ngx_uint_t rc)
 
     if (u == NULL) {
         goto noupstream;
+    }
+
+    if (u->connect_event.timer_set) {
+        ngx_del_timer(&u->connect_event);
     }
 
     if (u->resolved && u->resolved->ctx) {
@@ -2420,6 +2521,7 @@ ngx_stream_proxy_create_srv_conf(ngx_conf_t *cf)
     conf->connect_timeout = NGX_CONF_UNSET_MSEC;
     conf->timeout = NGX_CONF_UNSET_MSEC;
     conf->next_upstream_timeout = NGX_CONF_UNSET_MSEC;
+    conf->next_upstream_delay = NGX_CONF_UNSET_PTR;
     conf->buffer_size = NGX_CONF_UNSET_SIZE;
     conf->upload_rate = NGX_CONF_UNSET_PTR;
     conf->download_rate = NGX_CONF_UNSET_PTR;
@@ -2467,6 +2569,9 @@ ngx_stream_proxy_merge_srv_conf(ngx_conf_t *cf, void *parent, void *child)
 
     ngx_conf_merge_msec_value(conf->next_upstream_timeout,
                               prev->next_upstream_timeout, 0);
+
+    ngx_conf_merge_ptr_value(conf->next_upstream_delay,
+                             prev->next_upstream_delay, NULL);
 
     ngx_conf_merge_size_value(conf->buffer_size,
                               prev->buffer_size, 16384);
@@ -2899,6 +3004,91 @@ ngx_stream_proxy_bind(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
             return NGX_CONF_ERROR;
         }
     }
+
+    return NGX_CONF_OK;
+}
+
+
+static char *
+ngx_stream_proxy_next_upstream_delay(ngx_conf_t *cf,
+    ngx_command_t *cmd, void *conf)
+{
+    ngx_stream_proxy_srv_conf_t  *pscf = conf;
+
+    ngx_str_t                 s, *value;
+    ngx_uint_t                i;
+    ngx_stream_proxy_delay_t *ud;
+
+    if (pscf->next_upstream_delay != NGX_CONF_UNSET_PTR) {
+        return "is duplicate";
+    }
+
+    ud = ngx_pcalloc(cf->pool, sizeof(ngx_stream_proxy_delay_t));
+    if (ud == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
+    value = cf->args->elts;
+
+    ud->delay = ngx_parse_time(&value[1], 0);
+
+    if (ud->delay == (ngx_msec_t) NGX_ERROR) {
+        return "invalid value";
+    }
+
+    for (i = 2; i < cf->args->nelts; i++) {
+
+        if (ngx_strncmp(value[i].data, "jitter=", 7) == 0) {
+            s.data = value[i].data + 7;
+            s.len = value[i].len - 7;
+
+            ud->jitter = ngx_parse_time(&s, 0);
+
+            if (ud->jitter == (ngx_msec_t) NGX_ERROR) {
+                ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                                   "invalid jitter value "
+                                   "\"%V\"", &value[i]);
+                return NGX_CONF_ERROR;
+            }
+
+            continue;
+        }
+
+        if (ngx_strncmp(value[i].data, "max=", 4) == 0) {
+            s.data = value[i].data + 4;
+            s.len = value[i].len - 4;
+
+            ud->max = ngx_parse_time(&s, 0);
+
+            if (ud->max == (ngx_msec_t) NGX_ERROR) {
+                ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                                   "invalid max value "
+                                   "\"%V\"", &value[i]);
+                return NGX_CONF_ERROR;
+            }
+
+            continue;
+        }
+
+        if (ngx_strcmp(value[i].data, "exponent") == 0) {
+            ud->exponent = 1;
+            continue;
+        }
+
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "invalid parameter \"%V\"",
+                           &value[i]);
+        return NGX_CONF_ERROR;
+    }
+
+    if (ud->exponent && !ud->max) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "\"max=\" is required when "
+                           "\"exponent\" is specified");
+        return NGX_CONF_ERROR;
+    }
+
+    pscf->next_upstream_delay = ud;
 
     return NGX_CONF_OK;
 }
