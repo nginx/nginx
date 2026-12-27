@@ -23,6 +23,21 @@
 #define  NGX_HTTP_PROXY_COOKIE_SAMESITE_NONE    0x0200
 #define  NGX_HTTP_PROXY_COOKIE_SAMESITE_OFF     0x0400
 
+#define  NGX_HTTP_PROXY_COOKIE_SECURE_MASK                                    \
+    (NGX_HTTP_PROXY_COOKIE_SECURE                                             \
+     |NGX_HTTP_PROXY_COOKIE_SECURE_ON                                         \
+     |NGX_HTTP_PROXY_COOKIE_SECURE_OFF)
+#define  NGX_HTTP_PROXY_COOKIE_HTTPONLY_MASK                                  \
+    (NGX_HTTP_PROXY_COOKIE_HTTPONLY                                           \
+     |NGX_HTTP_PROXY_COOKIE_HTTPONLY_ON                                       \
+     |NGX_HTTP_PROXY_COOKIE_HTTPONLY_OFF)
+#define  NGX_HTTP_PROXY_COOKIE_SAMESITE_MASK                                  \
+    (NGX_HTTP_PROXY_COOKIE_SAMESITE                                           \
+     |NGX_HTTP_PROXY_COOKIE_SAMESITE_STRICT                                   \
+     |NGX_HTTP_PROXY_COOKIE_SAMESITE_LAX                                      \
+     |NGX_HTTP_PROXY_COOKIE_SAMESITE_NONE                                     \
+     |NGX_HTTP_PROXY_COOKIE_SAMESITE_OFF)
+
 
 typedef struct ngx_http_proxy_rewrite_s  ngx_http_proxy_rewrite_t;
 
@@ -3064,20 +3079,23 @@ ngx_http_proxy_parse_cookie(ngx_str_t *value, ngx_array_t *attrs)
 
     for ( ;; ) {
 
-        last = (u_char *) ngx_strchr(start, ';');
+        last = ngx_strlchr(start, end, ';');
 
         if (last == NULL) {
             last = end;
         }
 
-        while (start < last && *start == ' ') { start++; }
+        while (start < last && (*start == ' ' || *start == '\t')) { start++; }
 
         for (p = start; p < last && *p != '='; p++) { /* void */ }
 
         name.data = start;
         name.len = p - start;
 
-        while (name.len && name.data[name.len - 1] == ' ') {
+        while (name.len
+               && (name.data[name.len - 1] == ' '
+                   || name.data[name.len - 1] == '\t'))
+        {
             name.len--;
         }
 
@@ -3085,12 +3103,15 @@ ngx_http_proxy_parse_cookie(ngx_str_t *value, ngx_array_t *attrs)
 
             p++;
 
-            while (p < last && *p == ' ') { p++; }
+            while (p < last && (*p == ' ' || *p == '\t')) { p++; }
 
             val.data = p;
             val.len = last - val.data;
 
-            while (val.len && val.data[val.len - 1] == ' ') {
+            while (val.len
+                   && (val.data[val.len - 1] == ' '
+                       || val.data[val.len - 1] == '\t'))
+            {
                 val.len--;
             }
 
@@ -3219,6 +3240,16 @@ ngx_http_proxy_rewrite_cookie_flags(ngx_http_request_t *r, ngx_array_t *attrs,
                 continue;
             }
 
+            if (mask[m].mask & NGX_HTTP_PROXY_COOKIE_SECURE) {
+                f &= ~NGX_HTTP_PROXY_COOKIE_SECURE_MASK;
+
+            } else if (mask[m].mask & NGX_HTTP_PROXY_COOKIE_HTTPONLY) {
+                f &= ~NGX_HTTP_PROXY_COOKIE_HTTPONLY_MASK;
+
+            } else if (mask[m].mask & NGX_HTTP_PROXY_COOKIE_SAMESITE) {
+                f &= ~NGX_HTTP_PROXY_COOKIE_SAMESITE_MASK;
+            }
+
             f |= mask[m].mask;
 
             break;
@@ -3256,6 +3287,8 @@ ngx_http_proxy_edit_cookie_flags(ngx_http_request_t *r, ngx_array_t *attrs,
         {
             if (flags & NGX_HTTP_PROXY_COOKIE_SECURE_ON) {
                 flags &= ~NGX_HTTP_PROXY_COOKIE_SECURE_ON;
+                /* drop any subsequent duplicate attributes */
+                flags |= NGX_HTTP_PROXY_COOKIE_SECURE_OFF;
 
             } else if (flags & NGX_HTTP_PROXY_COOKIE_SECURE_OFF) {
                 key->data = NULL;
@@ -3269,6 +3302,8 @@ ngx_http_proxy_edit_cookie_flags(ngx_http_request_t *r, ngx_array_t *attrs,
         {
             if (flags & NGX_HTTP_PROXY_COOKIE_HTTPONLY_ON) {
                 flags &= ~NGX_HTTP_PROXY_COOKIE_HTTPONLY_ON;
+                /* drop any subsequent duplicate attributes */
+                flags |= NGX_HTTP_PROXY_COOKIE_HTTPONLY_OFF;
 
             } else if (flags & NGX_HTTP_PROXY_COOKIE_HTTPONLY_OFF) {
                 key->data = NULL;
@@ -3284,6 +3319,8 @@ ngx_http_proxy_edit_cookie_flags(ngx_http_request_t *r, ngx_array_t *attrs,
 
             if (flags & NGX_HTTP_PROXY_COOKIE_SAMESITE_STRICT) {
                 flags &= ~NGX_HTTP_PROXY_COOKIE_SAMESITE_STRICT;
+                /* drop any subsequent duplicate attributes */
+                flags |= NGX_HTTP_PROXY_COOKIE_SAMESITE_OFF;
 
                 if (value->len != 6
                     || ngx_strncasecmp(value->data, (u_char *) "strict", 6)
@@ -3295,6 +3332,8 @@ ngx_http_proxy_edit_cookie_flags(ngx_http_request_t *r, ngx_array_t *attrs,
 
             } else if (flags & NGX_HTTP_PROXY_COOKIE_SAMESITE_LAX) {
                 flags &= ~NGX_HTTP_PROXY_COOKIE_SAMESITE_LAX;
+                /* drop any subsequent duplicate attributes */
+                flags |= NGX_HTTP_PROXY_COOKIE_SAMESITE_OFF;
 
                 if (value->len != 3
                     || ngx_strncasecmp(value->data, (u_char *) "lax", 3) != 0)
@@ -3305,6 +3344,8 @@ ngx_http_proxy_edit_cookie_flags(ngx_http_request_t *r, ngx_array_t *attrs,
 
             } else if (flags & NGX_HTTP_PROXY_COOKIE_SAMESITE_NONE) {
                 flags &= ~NGX_HTTP_PROXY_COOKIE_SAMESITE_NONE;
+                /* drop any subsequent duplicate attributes */
+                flags |= NGX_HTTP_PROXY_COOKIE_SAMESITE_OFF;
 
                 if (value->len != 4
                     || ngx_strncasecmp(value->data, (u_char *) "none", 4) != 0)
