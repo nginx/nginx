@@ -206,6 +206,14 @@ main(int argc, char *const *argv)
     ngx_conf_dump_t  *cd;
     ngx_core_conf_t  *ccf;
 
+#if (NGX_REJECT_SETID && !NGX_WIN32)
+    if (getuid() != geteuid() || getgid() != getegid()) {
+        ngx_write_stderr("nginx: refusing setuid or setgid execution"
+                         NGX_LINEFEED);
+        return 1;
+    }
+#endif
+
     ngx_debug_init();
 
     if (ngx_strerror_init() != NGX_OK) {
