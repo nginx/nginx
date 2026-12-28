@@ -21,17 +21,19 @@ ngx_inet_addr(u_char *text, size_t len)
 {
     u_char      *p, c;
     in_addr_t    addr;
-    ngx_uint_t   octet, n;
+    ngx_uint_t   octet, n, digits;
 
     addr = 0;
     octet = 0;
     n = 0;
+    digits = 0;
 
     for (p = text; p < text + len; p++) {
         c = *p;
 
         if (c >= '0' && c <= '9') {
             octet = octet * 10 + (c - '0');
+            digits++;
 
             if (octet > 255) {
                 return INADDR_NONE;
@@ -40,9 +42,10 @@ ngx_inet_addr(u_char *text, size_t len)
             continue;
         }
 
-        if (c == '.') {
+        if (c == '.' && digits) {
             addr = (addr << 8) + octet;
             octet = 0;
+            digits = 0;
             n++;
             continue;
         }
@@ -50,7 +53,7 @@ ngx_inet_addr(u_char *text, size_t len)
         return INADDR_NONE;
     }
 
-    if (n == 3) {
+    if (n == 3 && digits) {
         addr = (addr << 8) + octet;
         return htonl(addr);
     }
