@@ -72,6 +72,7 @@ static ngx_int_t ngx_control_inherit(void);
 static void ngx_control_close(ngx_control_request_t *r);
 static void ngx_control_handle_accept(void);
 static ngx_int_t ngx_control_handle_read(ngx_control_request_t *r);
+static ngx_int_t ngx_control_test_reading(ngx_control_request_t *r);
 static ngx_int_t ngx_control_content(ngx_control_request_t *r);
 static char *ngx_control_status_text(ngx_uint_t code);
 static ngx_int_t ngx_control_send_response(ngx_control_request_t *r,
@@ -477,6 +478,11 @@ resume_waiting_requests:
                 continue;
             }
 
+            if (r->wait_handler == NULL) {
+                /* the response is being sent */
+                ngx_control_pollfd[i].events &= ~POLLIN;
+            }
+
             reloaded |= r->reloaded;
         }
 
@@ -653,10 +659,15 @@ static ngx_int_t
 ngx_control_handle_read(ngx_control_request_t *r)
 {
     ssize_t     n;
+    ngx_int_t   rc;
     ngx_buf_t  *b;
 
     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, ngx_cycle->log, 0,
                    "control: read fd:%d", r->fd);
+
+    if (r->wait_handler != NULL) {
+        return ngx_control_test_reading(r);
+    }
 
     b = r->in;
 
@@ -698,10 +709,53 @@ ngx_control_handle_read(ngx_control_request_t *r)
 
     case NGX_DONE:
         ngx_control_pollfd[r->index].events &= ~POLLIN;
-        return ngx_control_content(r);
+
+        rc = ngx_control_content(r);
+
+        if (rc == NGX_AGAIN && r->wait_handler != NULL) {
+            /* detect connection close while waiting for the result */
+            ngx_control_pollfd[r->index].events |= POLLIN;
+        }
+
+        return rc;
 
     default:
         ngx_control_pollfd[r->index].events &= ~POLLIN;
+        return NGX_ERROR;
+    }
+}
+
+
+static ngx_int_t
+ngx_control_test_reading(ngx_control_request_t *r)
+{
+    u_char   buf[NGX_CTRL_MAX_REQUEST];
+    ssize_t  n;
+
+    /*
+     * a client closing connection is reported as readable EOF,
+     * data received after the request line are discarded
+     */
+
+    for ( ;; ) {
+        n = recv(r->fd, buf, sizeof(buf), 0);
+
+        if (n > 0) {
+            continue;
+        }
+
+        if (n == 0) {
+            ngx_log_debug1(NGX_LOG_DEBUG_EVENT, ngx_cycle->log, 0,
+                           "control: client closed connection fd:%d", r->fd);
+            return NGX_DONE;
+        }
+
+        if (ngx_socket_errno == NGX_EAGAIN) {
+            return NGX_AGAIN;
+        }
+
+        ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_socket_errno,
+                      "control: recv() failed");
         return NGX_ERROR;
     }
 }
