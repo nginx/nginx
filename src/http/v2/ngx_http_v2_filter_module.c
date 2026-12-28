@@ -821,12 +821,12 @@ ngx_http_v2_init_stream(ngx_http_request_t *r)
         return NGX_OK;
     }
 
-    stream->initialized = 1;
-
     cln = ngx_http_cleanup_add(r, 0);
     if (cln == NULL) {
         return NGX_ERROR;
     }
+
+    stream->initialized = 1;
 
     cln->handler = ngx_http_v2_filter_cleanup;
     cln->data = stream;
