@@ -1162,11 +1162,18 @@ ngx_stream_regex_exec(ngx_stream_session_t *s, ngx_stream_regex_t *re,
         index = re->variables[i].index;
         vv = &s->variables[index];
 
-        vv->len = s->captures[n + 1] - s->captures[n];
+        if (n < (ngx_uint_t) rc * 2 && s->captures[n] >= 0) {
+            vv->len = s->captures[n + 1] - s->captures[n];
+            vv->data = &str->data[s->captures[n]];
+
+        } else {
+            vv->len = 0;
+            vv->data = (u_char *) "";
+        }
+
         vv->valid = 1;
         vv->no_cacheable = 0;
         vv->not_found = 0;
-        vv->data = &str->data[s->captures[n]];
 
 #if (NGX_DEBUG)
         {
