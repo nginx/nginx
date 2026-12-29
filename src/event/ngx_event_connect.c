@@ -30,6 +30,7 @@ ngx_event_connect_peer(ngx_peer_connection_t *pc)
     ngx_socket_t       s;
     ngx_event_t       *rev, *wev;
     ngx_connection_t  *c;
+    ngx_addr_t        *local;
 
     rc = pc->get(pc, pc->data);
     if (rc != NGX_OK) {
@@ -104,7 +105,9 @@ ngx_event_connect_peer(ngx_peer_connection_t *pc)
         goto failed;
     }
 
-    if (pc->local) {
+    local = ngx_event_connect_local(pc);
+
+    if (local) {
 
 #if (NGX_HAVE_TRANSPARENT_PROXY)
         if (pc->transparent) {
@@ -115,7 +118,7 @@ ngx_event_connect_peer(ngx_peer_connection_t *pc)
 #endif
 
 #if (NGX_HAVE_IP_BIND_ADDRESS_NO_PORT || NGX_LINUX)
-        port = ngx_inet_get_port(pc->local->sockaddr);
+        port = ngx_inet_get_port(local->sockaddr);
 #endif
 
 #if (NGX_HAVE_IP_BIND_ADDRESS_NO_PORT)
@@ -161,9 +164,9 @@ ngx_event_connect_peer(ngx_peer_connection_t *pc)
 
 #endif
 
-        if (bind(s, pc->local->sockaddr, pc->local->socklen) == -1) {
+        if (bind(s, local->sockaddr, local->socklen) == -1) {
             ngx_log_error(NGX_LOG_CRIT, pc->log, ngx_socket_errno,
-                          "bind(%V) failed", &pc->local->name);
+                          "bind(%V) failed", &local->name);
 
             goto failed;
         }
@@ -340,7 +343,7 @@ ngx_event_connect_set_transparent(ngx_peer_connection_t *pc, ngx_socket_t s)
 
 #else
 
-    switch (pc->local->sockaddr->sa_family) {
+    switch (pc->sockaddr->sa_family) {
 
     case AF_INET:
 
