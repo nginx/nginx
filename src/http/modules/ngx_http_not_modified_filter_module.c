@@ -115,7 +115,7 @@ ngx_http_test_if_unmodified(ngx_http_request_t *r)
     time_t  iums;
 
     if (r->headers_out.last_modified_time == (time_t) -1) {
-        return 0;
+        return 1;
     }
 
     iums = ngx_parse_http_time(r->headers_in.if_unmodified_since->value.data,
