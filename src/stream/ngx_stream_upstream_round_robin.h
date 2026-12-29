@@ -169,6 +169,7 @@ ngx_stream_upstream_rr_peer_free_locked(ngx_stream_upstream_rr_peers_t *peers,
 
 #if (NGX_STREAM_SSL)
     if (peer->ssl_session) {
+        ngx_explicit_memzero(peer->ssl_session, peer->ssl_session_len);
         ngx_slab_free_locked(peers->shpool, peer->ssl_session);
     }
 #endif
