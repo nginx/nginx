@@ -771,6 +771,7 @@ ngx_quic_set_path_timer(ngx_connection_t *c)
 
     now = ngx_current_msec;
     next = -1;
+    qc->retry_challenge = 0;
 
     for (q = ngx_queue_head(&qc->paths);
          q != ngx_queue_sentinel(&qc->paths);
@@ -780,6 +781,12 @@ ngx_quic_set_path_timer(ngx_connection_t *c)
 
         if (path->state == NGX_QUIC_PATH_IDLE) {
             continue;
+        }
+
+        if (path->challenge_pending
+            && path->state == NGX_QUIC_PATH_VALIDATING)
+        {
+            qc->retry_challenge = 1;
         }
 
         left = path->expires - now;

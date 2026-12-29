@@ -300,6 +300,7 @@ struct ngx_quic_connection_s {
 
     unsigned                          error_app:1;
     unsigned                          send_timer_set:1;
+    unsigned                          retry_challenge:1;
     unsigned                          closing:1;
     unsigned                          shutdown:1;
     unsigned                          draining:1;
