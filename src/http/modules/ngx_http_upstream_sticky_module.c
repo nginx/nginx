@@ -479,8 +479,8 @@ ngx_http_upstream_sticky_learn_peer(ngx_http_upstream_sticky_peer_data_t *stp,
                            "sticky: session \"%V\" reused for SID \"%V\"",
                            &sess_id, pc->sid);
 
-            sn->sid_len = pc->sid->len;
-            ngx_memcpy(sn->sid, pc->sid->data, pc->sid->len);
+            sn->sid_len = ngx_min(pc->sid->len, NGX_HTTP_UPSTREAM_SID_LEN);
+            ngx_memcpy(sn->sid, pc->sid->data, sn->sid_len);
         }
 
         ngx_rbtree_delete(&sess->sh->exp_rbtree, &sn->enode);
@@ -811,8 +811,8 @@ ngx_http_upstream_sticky_sess_create(ngx_http_upstream_sticky_sess_t *sess,
 
     ngx_memcpy(sn->u.md5, key->md5, 16);
 
-    sn->sid_len = sid->len;
-    ngx_memcpy(sn->sid, sid->data, sid->len);
+    sn->sid_len = ngx_min(sid->len, NGX_HTTP_UPSTREAM_SID_LEN);
+    ngx_memcpy(sn->sid, sid->data, sn->sid_len);
 
     node = &sn->rbnode;
     node->key = sn->u.hash;
