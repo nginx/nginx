@@ -201,6 +201,21 @@ ngx_http_header_filter(ngx_http_request_t *r)
         }
     }
 
+    if (r->headers_out.status == NGX_HTTP_NO_CONTENT) {
+        r->header_only = 1;
+        ngx_str_null(&r->headers_out.content_type);
+        r->headers_out.last_modified_time = -1;
+        r->headers_out.last_modified = NULL;
+        r->headers_out.content_length = NULL;
+        r->headers_out.content_length_n = -1;
+
+    } else if (r->headers_out.status >= NGX_HTTP_CONTINUE
+               && r->headers_out.status < NGX_HTTP_OK)
+    {
+        r->headers_out.content_length = NULL;
+        r->headers_out.content_length_n = -1;
+    }
+
     if (r->keepalive && (ngx_terminate || ngx_exiting)) {
         r->keepalive = 0;
     }
@@ -226,15 +241,6 @@ ngx_http_header_filter(ngx_http_request_t *r)
             && status < NGX_HTTP_LAST_2XX)
         {
             /* 2XX */
-
-            if (status == NGX_HTTP_NO_CONTENT) {
-                r->header_only = 1;
-                ngx_str_null(&r->headers_out.content_type);
-                r->headers_out.last_modified_time = -1;
-                r->headers_out.last_modified = NULL;
-                r->headers_out.content_length = NULL;
-                r->headers_out.content_length_n = -1;
-            }
 
             status -= NGX_HTTP_OK;
             status_line = &ngx_http_status_lines[status];
