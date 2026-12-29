@@ -142,8 +142,8 @@ ngx_quic_handle_new_connection_id_frame(ngx_connection_t *c,
          */
 
         if (cid->len != f->len
-            || ngx_strncmp(cid->id, f->cid, f->len) != 0
-            || ngx_strncmp(cid->sr_token, f->srt, NGX_QUIC_SR_TOKEN_LEN) != 0)
+            || ngx_memcmp(cid->id, f->cid, f->len) != 0
+            || ngx_memcmp(cid->sr_token, f->srt, NGX_QUIC_SR_TOKEN_LEN) != 0)
         {
             /*
              * ..if a sequence number is used for different connection IDs,
