@@ -22,6 +22,7 @@ CPP=
 NGX_OBJS=objs
 
 NGX_DEBUG=NO
+NGX_REJECT_SETID=NO
 NGX_CC_OPT=
 NGX_LD_OPT=
 CPU=NO
@@ -383,6 +384,7 @@ use the \"--with-mail_ssl_module\" option instead"
         --with-ld-opt=*)                 NGX_LD_OPT="$value"        ;;
         --with-cpu-opt=*)                CPU="$value"               ;;
         --with-debug)                    NGX_DEBUG=YES              ;;
+        --with-reject-setid)             NGX_REJECT_SETID=YES       ;;
 
         --without-pcre)                  USE_PCRE=DISABLED          ;;
         --with-pcre)                     USE_PCRE=YES               ;;
@@ -635,6 +637,8 @@ cat << END
   --with-openssl-opt=OPTIONS         set additional build options for OpenSSL
 
   --with-debug                       enable debug logging
+  --with-reject-setid                reject mismatched real and effective
+                                     user or group IDs on Unix
 
 END
 

@@ -23,6 +23,10 @@ if [ $NGX_DEBUG = YES ]; then
     have=NGX_DEBUG . auto/have
 fi
 
+if [ $NGX_REJECT_SETID = YES ]; then
+    have=NGX_REJECT_SETID . auto/have
+fi
+
 
 if test -z "$NGX_PLATFORM"; then
     echo "checking for OS"
