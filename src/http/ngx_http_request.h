@@ -247,6 +247,7 @@ typedef struct {
     time_t                            keep_alive_n;
 
     unsigned                          connection_type:2;
+    unsigned                          user_set:1;
     unsigned                          chunked:1;
     unsigned                          multi:1;
     unsigned                          multi_linked:1;

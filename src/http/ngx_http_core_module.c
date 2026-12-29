@@ -2064,6 +2064,10 @@ ngx_http_auth_basic_user(ngx_http_request_t *r)
     ngx_uint_t        len;
     ngx_table_elt_t  *h;
 
+    if (r->headers_in.user_set) {
+        return NGX_DECLINED;
+    }
+
     if (r->headers_in.user.len == 0 && r->headers_in.user.data != NULL) {
         return NGX_DECLINED;
     }
