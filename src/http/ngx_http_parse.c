@@ -1956,6 +1956,10 @@ ngx_http_parse_unsafe_uri(ngx_http_request_t *r, ngx_str_t *uri,
         ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                        "unescaped URI: \"%V\"", uri);
 
+        if (uri->len == 0) {
+            goto unsafe;
+        }
+
         len = uri->len;
         p = uri->data;
 
