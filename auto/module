@@ -106,6 +106,18 @@ elif [ "$ngx_module_link" = YES ]; then
         eval ${ngx_var}_DEPS=\"\$${ngx_var}_DEPS $ngx_module_deps\"
     fi
 
+    # mail and stream modules can be combined into a single dynamic module;
+    # remember the libraries needed, so that they can be added to the link
+    # command of the resulting shared object
+
+    if test -n "$ngx_module_libs"; then
+        case $ngx_var in
+            MAIL | STREAM)
+                eval ${ngx_var}_LIBS=\"\$${ngx_var}_LIBS $ngx_module_libs\"
+            ;;
+        esac
+    fi
+
     for lib in $ngx_module_libs
     do
         case $lib in
