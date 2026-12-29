@@ -598,6 +598,45 @@ ngx_http_upstream_init_round_robin_peer(ngx_http_request_t *r,
 }
 
 
+#if (NGX_HTTP_UPSTREAM_STICKY)
+
+ngx_uint_t
+ngx_http_upstream_rr_draining_tries(ngx_http_upstream_rr_peers_t *peers,
+    ngx_str_t *sid)
+{
+    ngx_uint_t                    tries;
+    ngx_http_upstream_rr_peer_t  *peer;
+
+    /* draining peers are only tried by requests bound to them */
+
+    tries = 0;
+
+    for ( /* void */ ; peers; peers = peers->next) {
+
+        ngx_http_upstream_rr_peers_rlock(peers);
+
+        for (peer = peers->peer; peer; peer = peer->next) {
+
+            if (peer->sid.len == sid->len
+                && ngx_memcmp(peer->sid.data, sid->data, sid->len) == 0)
+            {
+                if (peer->down == NGX_HTTP_UPSTREAM_DRAINING) {
+                    tries++;
+                }
+
+                break;
+            }
+        }
+
+        ngx_http_upstream_rr_peers_unlock(peers);
+    }
+
+    return tries;
+}
+
+#endif
+
+
 ngx_int_t
 ngx_http_upstream_create_round_robin_peer(ngx_http_request_t *r,
     ngx_http_upstream_resolved_t *ur)
