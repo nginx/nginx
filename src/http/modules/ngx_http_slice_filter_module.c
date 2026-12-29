@@ -185,6 +185,7 @@ ngx_http_slice_header_filter(ngx_http_request_t *r)
         r->headers_out.accept_ranges = NULL;
     }
 
+    r->sliced = 1;
     r->allow_ranges = 1;
     r->subrequest_ranges = 1;
     r->single_range = 1;
@@ -467,6 +468,13 @@ ngx_http_slice_get_start(ngx_http_request_t *r)
     {
         return 0;
     }
+
+#if (NGX_HTTP_GUNZIP)
+    /* Decoding a gzip representation requires its first slice. */
+    if (ngx_http_gunzip_may_decode(r)) {
+        return 0;
+    }
+#endif
 
     p = h->value.data + 6;
 

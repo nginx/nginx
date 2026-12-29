@@ -117,11 +117,41 @@ static ngx_http_output_header_filter_pt  ngx_http_next_header_filter;
 static ngx_http_output_body_filter_pt    ngx_http_next_body_filter;
 
 
+ngx_flag_t
+ngx_http_gunzip_may_decode(ngx_http_request_t *r)
+{
+    ngx_http_gunzip_conf_t  *conf;
+
+    conf = ngx_http_get_module_loc_conf(r, ngx_http_gunzip_filter_module);
+
+    if (!conf->enable) {
+        return 0;
+    }
+
+    if (r->gzip_tested) {
+        return !r->gzip_ok;
+    }
+
+    /* With Via, gzip_proxied may depend on the upstream response headers. */
+    return r->headers_in.via || ngx_http_test_gzip(r) != NGX_OK;
+}
+
+
 static ngx_int_t
 ngx_http_gunzip_header_filter(ngx_http_request_t *r)
 {
     ngx_http_gunzip_ctx_t   *ctx;
     ngx_http_gunzip_conf_t  *conf;
+
+    if (r->sliced && r != r->main) {
+        /* All slices share the content coding and the inflate stream. */
+        ctx = ngx_http_get_module_ctx(r->main, ngx_http_gunzip_filter_module);
+        if (ctx == NULL) {
+            return ngx_http_next_header_filter(r);
+        }
+
+        goto decode;
+    }
 
     conf = ngx_http_get_module_loc_conf(r, ngx_http_gunzip_filter_module);
 
@@ -154,14 +184,18 @@ ngx_http_gunzip_header_filter(ngx_http_request_t *r)
         return NGX_ERROR;
     }
 
-    ngx_http_set_ctx(r, ctx, ngx_http_gunzip_filter_module);
-
     ctx->request = r;
+
+decode:
+
+    ngx_http_set_ctx(r, ctx, ngx_http_gunzip_filter_module);
 
     r->filter_need_in_memory = 1;
 
-    r->headers_out.content_encoding->hash = 0;
-    r->headers_out.content_encoding = NULL;
+    if (r->headers_out.content_encoding) {
+        r->headers_out.content_encoding->hash = 0;
+        r->headers_out.content_encoding = NULL;
+    }
 
     ngx_http_clear_content_length(r);
     ngx_http_clear_accept_ranges(r);
@@ -360,7 +394,7 @@ ngx_http_gunzip_filter_add_data(ngx_http_request_t *r,
                    ctx->in_buf,
                    ctx->zstream.next_in, ctx->zstream.avail_in);
 
-    if (ctx->in_buf->last_buf || ctx->in_buf->last_in_chain) {
+    if (ctx->in_buf->last_buf || (ctx->in_buf->last_in_chain && !r->sliced)) {
         ctx->flush = Z_FINISH;
 
     } else if (ctx->in_buf->flush) {

@@ -2138,12 +2138,25 @@ ngx_http_auth_basic_user(ngx_http_request_t *r)
 ngx_int_t
 ngx_http_gzip_ok(ngx_http_request_t *r)
 {
+    r->gzip_tested = 1;
+
+    if (ngx_http_test_gzip(r) != NGX_OK) {
+        return NGX_DECLINED;
+    }
+
+    r->gzip_ok = 1;
+
+    return NGX_OK;
+}
+
+
+ngx_int_t
+ngx_http_test_gzip(ngx_http_request_t *r)
+{
     time_t                     date, expires;
     ngx_uint_t                 p;
     ngx_table_elt_t           *e, *d, *ae, *cc;
     ngx_http_core_loc_conf_t  *clcf;
-
-    r->gzip_tested = 1;
 
     if (r != r->main) {
         return NGX_DECLINED;
@@ -2288,8 +2301,6 @@ ok:
     }
 
 #endif
-
-    r->gzip_ok = 1;
 
     return NGX_OK;
 }
