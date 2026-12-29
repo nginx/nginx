@@ -730,6 +730,19 @@ overwrite_done:
     ngx_http_dav_merge_slashes(&path);
     ngx_http_dav_merge_slashes(&copy.path);
 
+    /* recheck collection consistency after normalization: a query
+     * string can make the raw Destination look like a collection
+     * (e.g. "/dav/./a/b?marker=/") while the normalized path is not */
+    if ((r->uri.data[r->uri.len - 1] == '/')
+        != (copy.path.data[copy.path.len - 2] == '/'))
+    {
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                      "both URI \"%V\" and \"Destination\" URI \"%V\" "
+                      "should be either collections or non-collections",
+                      &r->uri, &dest->value);
+        return NGX_HTTP_CONFLICT;
+    }
+
     copy.path.len--;  /* omit "\0" */
 
     if (copy.path.data[copy.path.len - 1] == '/') {
@@ -892,6 +905,16 @@ ngx_http_dav_merge_slashes(ngx_str_t *path)
 {
     u_char  *p, *q;
 
+#if (NGX_WIN32)
+    /* normalize backslashes so the containment check below
+     * sees the same separators as the filesystem */
+    for (p = path->data; *p; p++) {
+        if (*p == '\\') {
+            *p = '/';
+        }
+    }
+#endif
+
     p = path->data;
     q = path->data;
 
@@ -901,6 +924,15 @@ ngx_http_dav_merge_slashes(ngx_str_t *path)
         if (*p++ == '/') {
             while (*p == '/') {
                 p++;
+            }
+
+            /* collapse "/./" segments, so "/dav/./a" becomes "/dav/a" */
+            while (p[0] == '.' && (p[1] == '/' || p[1] == '\0')) {
+                p++;
+
+                while (*p == '/') {
+                    p++;
+                }
             }
         }
     }
@@ -922,7 +954,7 @@ ngx_http_dav_validate_paths(ngx_http_request_t *r, ngx_str_t *src,
         len--;
     }
 
-    if (len == dst->len && ngx_strncmp(src->data, dst->data, len) == 0) {
+    if (len == dst->len && ngx_filename_cmp(src->data, dst->data, len) == 0) {
         ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
                       "both URI \"%V\" and \"Destination\" URI \"%V\" "
                       "point to the same location",
@@ -931,7 +963,7 @@ ngx_http_dav_validate_paths(ngx_http_request_t *r, ngx_str_t *src,
     }
 
     if (slash
-        && ngx_strncmp(src->data, dst->data, ngx_min(len, dst->len)) == 0
+        && ngx_filename_cmp(src->data, dst->data, ngx_min(len, dst->len)) == 0
         && (len < dst->len
             ? dst->data[len] == '/'
             : src->data[dst->len] == '/'))
