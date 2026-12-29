@@ -384,7 +384,7 @@ ngx_http_header_filter(ngx_http_request_t *r)
     }
 
     if (r->headers_out.status == NGX_HTTP_SWITCHING_PROTOCOLS) {
-        len += sizeof("Connection: upgrade" CRLF) - 1;
+        len += sizeof("Connection: Upgrade" CRLF) - 1;
 
     } else if (r->keepalive) {
         len += sizeof("Connection: keep-alive" CRLF) - 1;
@@ -560,8 +560,8 @@ ngx_http_header_filter(ngx_http_request_t *r)
     }
 
     if (r->headers_out.status == NGX_HTTP_SWITCHING_PROTOCOLS) {
-        b->last = ngx_cpymem(b->last, "Connection: upgrade" CRLF,
-                             sizeof("Connection: upgrade" CRLF) - 1);
+        b->last = ngx_cpymem(b->last, "Connection: Upgrade" CRLF,
+                             sizeof("Connection: Upgrade" CRLF) - 1);
 
     } else if (r->keepalive) {
         b->last = ngx_cpymem(b->last, "Connection: keep-alive" CRLF,
