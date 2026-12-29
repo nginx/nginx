@@ -93,15 +93,21 @@ else
     NGX_HTML=docs/html
 fi
 
+ngx_man_escape()
+{
+    printf '%s\n' "$1" | sed -e 's/[&|]/\\&/g'
+}
+
+
 cat << END                                                    >> $NGX_MAKEFILE
 
 manpage:	$NGX_OBJS/nginx.8
 
 $NGX_OBJS/nginx.8:	$NGX_MAN $NGX_AUTO_CONFIG_H
-	sed -e "s|%%PREFIX%%|$NGX_PREFIX|" \\
-		-e "s|%%PID_PATH%%|$NGX_PID_PATH|" \\
-		-e "s|%%CONF_PATH%%|$NGX_CONF_PATH|" \\
-		-e "s|%%ERROR_LOG_PATH%%|${NGX_ERROR_LOG_PATH:-stderr}|" \\
+	sed -e "s|%%PREFIX%%|`ngx_man_escape "$NGX_PREFIX"`|" \\
+		-e "s|%%PID_PATH%%|`ngx_man_escape "$NGX_PID_PATH"`|" \\
+		-e "s|%%CONF_PATH%%|`ngx_man_escape "$NGX_CONF_PATH"`|" \\
+		-e "s|%%ERROR_LOG_PATH%%|`ngx_man_escape "${NGX_ERROR_LOG_PATH:-stderr}"`|" \\
 		< $NGX_MAN > \$@
 
 install:	build $NGX_INSTALL_PERL_MODULES
