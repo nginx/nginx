@@ -1106,6 +1106,7 @@ ngx_http_upstream_cache_send(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
     if (c->header_start == c->body_start) {
         r->http_version = NGX_HTTP_VERSION_9;
+        r->keepalive = 0;
         return ngx_http_cache_send(r);
     }
 
