@@ -53,9 +53,6 @@ typedef struct ngx_quic_keys_s        ngx_quic_keys_t;
 #endif
 
 
-/* RFC 9002, 6.2.2.  Handshakes and New Paths: kInitialRtt */
-#define NGX_QUIC_INITIAL_RTT                 333 /* ms */
-
 #define NGX_QUIC_UNSET_PN                    (uint64_t) -1
 
 /*  0-RTT and 1-RTT data exist in the same packet number space,
@@ -76,8 +73,8 @@ typedef struct ngx_quic_keys_s        ngx_quic_keys_t;
 #define ngx_quic_get_socket(c)               ((ngx_quic_socket_t *)((c)->udp))
 
 #define ngx_quic_init_rtt(qc)                                                 \
-    (qc)->avg_rtt = NGX_QUIC_INITIAL_RTT;                                     \
-    (qc)->rttvar = NGX_QUIC_INITIAL_RTT / 2;                                  \
+    (qc)->avg_rtt = (qc)->conf->initial_rtt;                                  \
+    (qc)->rttvar = (qc)->conf->initial_rtt / 2;                               \
     (qc)->min_rtt = NGX_TIMER_INFINITE;                                       \
     (qc)->first_rtt = NGX_TIMER_INFINITE;                                     \
     (qc)->latest_rtt = 0;

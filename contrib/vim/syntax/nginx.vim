@@ -490,6 +490,7 @@ syn keyword ngxDirective contained quic_active_connection_id_limit
 syn keyword ngxDirective contained quic_bpf
 syn keyword ngxDirective contained quic_gso
 syn keyword ngxDirective contained quic_host_key
+syn keyword ngxDirective contained quic_initial_rtt
 syn keyword ngxDirective contained quic_retry
 syn keyword ngxDirective contained random
 syn keyword ngxDirective contained random_index
