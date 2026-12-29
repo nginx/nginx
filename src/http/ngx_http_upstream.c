@@ -98,6 +98,7 @@ static void ngx_http_upstream_dummy_handler(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static void ngx_http_upstream_next(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_uint_t ft_type);
+static void ngx_http_upstream_connect_handler(ngx_event_t *ev);
 static void ngx_http_upstream_cleanup(void *data);
 static void ngx_http_upstream_finalize_request(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_int_t rc);
@@ -858,6 +859,7 @@ found:
     }
 
     u->peer.start_time = ngx_current_msec;
+    u->connect_delay = 0;
 
     if (u->conf->next_upstream_tries
         && u->peer.tries > u->conf->next_upstream_tries)
@@ -1303,6 +1305,7 @@ ngx_http_upstream_resolve_handler(ngx_resolver_ctx_t *ctx)
     ur->ctx = NULL;
 
     u->peer.start_time = ngx_current_msec;
+    u->connect_delay = 0;
 
     if (u->conf->next_upstream_tries
         && u->peer.tries > u->conf->next_upstream_tries)
@@ -4632,8 +4635,9 @@ static void
 ngx_http_upstream_next(ngx_http_request_t *r, ngx_http_upstream_t *u,
     ngx_uint_t ft_type)
 {
-    ngx_msec_t  timeout;
-    ngx_uint_t  status, state;
+    ngx_msec_t                   delay, jitter, timeout;
+    ngx_uint_t                   status, state;
+    ngx_http_upstream_delay_t   *ud;
 
     ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                    "http next upstream, %xi", ft_type);
@@ -4723,10 +4727,38 @@ ngx_http_upstream_next(ngx_http_request_t *r, ngx_http_upstream_t *u,
         ft_type |= NGX_HTTP_UPSTREAM_FT_NON_IDEMPOTENT;
     }
 
+    /* compute the upcoming delay and add it to the timeout check */
+
+    delay = 0;
+    ud = u->conf->next_upstream_delay;
+
+    if (ud) {
+
+        if (ud->exponent && u->connect_delay) {
+            delay = u->connect_delay * 2;
+        } else {
+            delay = ud->delay;
+        }
+
+        if (ud->max) {
+            delay = ngx_min(delay, ud->max);
+        }
+
+        if (ud->jitter) {
+            jitter = (ngx_msec_t) ngx_random() % (ud->jitter + 1);
+            delay += jitter;
+
+            if (ud->max) {
+                delay = ngx_min(delay, ud->max);
+            }
+        }
+    }
+
     if (u->peer.tries == 0
         || ((u->conf->next_upstream & ft_type) != ft_type)
         || (u->request_sent && r->request_body_no_buffering)
-        || (timeout && ngx_current_msec - u->peer.start_time >= timeout))
+        || (timeout && ngx_current_msec - u->peer.start_time + delay
+            >= timeout))
     {
 #if (NGX_HTTP_CACHE)
 
@@ -4784,7 +4816,57 @@ ngx_http_upstream_next(ngx_http_request_t *r, ngx_http_upstream_t *u,
         u->peer.connection = NULL;
     }
 
+    if (ud) {
+
+        /* finalize response_time before the delay */
+
+        if (u->state && u->state->response_time == (ngx_msec_t) -1) {
+            u->state->response_time = ngx_current_msec - u->start_time;
+        }
+
+        u->connect_delay = delay;
+
+        u->connect_event.handler = ngx_http_upstream_connect_handler;
+        u->connect_event.data = r;
+        u->connect_event.log = r->connection->log;
+
+        ngx_add_timer(&u->connect_event, delay);
+
+        return;
+    }
+
     ngx_http_upstream_connect(r, u);
+}
+
+
+static void
+ngx_http_upstream_connect_handler(ngx_event_t *ev)
+{
+    ngx_msec_t            timeout;
+    ngx_connection_t     *c;
+    ngx_http_request_t   *r;
+    ngx_http_upstream_t  *u;
+
+    r = ev->data;
+    c = r->connection;
+    u = r->upstream;
+
+    ev->timedout = 0;
+
+    ngx_http_set_log_request(c->log, r);
+
+    ngx_log_debug2(NGX_LOG_DEBUG_HTTP, c->log, 0,
+                   "http upstream connect: \"%V?%V\"", &r->uri, &r->args);
+
+    timeout = u->conf->next_upstream_timeout;
+
+    if (timeout && ngx_current_msec - u->peer.start_time >= timeout) {
+        ngx_http_upstream_finalize_request(r, u, u->state->status);
+    } else {
+        ngx_http_upstream_connect(r, u);
+    }
+
+    ngx_http_run_posted_requests(c);
 }
 
 
@@ -4817,6 +4899,10 @@ ngx_http_upstream_finalize_request(ngx_http_request_t *r,
 
     *u->cleanup = NULL;
     u->cleanup = NULL;
+
+    if (u->connect_event.timer_set) {
+        ngx_del_timer(&u->connect_event);
+    }
 
     if (u->resolved && u->resolved->ctx) {
         ngx_resolve_name_done(u->resolved->ctx);
@@ -7060,6 +7146,94 @@ ngx_http_upstream_bind_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
             return NGX_CONF_ERROR;
         }
     }
+
+    return NGX_CONF_OK;
+}
+
+
+char *
+ngx_http_upstream_next_upstream_delay_set_slot(ngx_conf_t *cf,
+    ngx_command_t *cmd, void *conf)
+{
+    char  *p = conf;
+
+    ngx_str_t                  s, *value;
+    ngx_uint_t                 i;
+    ngx_http_upstream_conf_t  *ucf;
+    ngx_http_upstream_delay_t *ud;
+
+    ucf = (ngx_http_upstream_conf_t *) (p + cmd->offset);
+
+    if (ucf->next_upstream_delay != NGX_CONF_UNSET_PTR) {
+        return "is duplicate";
+    }
+
+    ud = ngx_pcalloc(cf->pool, sizeof(ngx_http_upstream_delay_t));
+    if (ud == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
+    value = cf->args->elts;
+
+    ud->delay = ngx_parse_time(&value[1], 0);
+
+    if (ud->delay == (ngx_msec_t) NGX_ERROR) {
+        return "invalid value";
+    }
+
+    for (i = 2; i < cf->args->nelts; i++) {
+
+        if (ngx_strncmp(value[i].data, "jitter=", 7) == 0) {
+            s.data = value[i].data + 7;
+            s.len = value[i].len - 7;
+
+            ud->jitter = ngx_parse_time(&s, 0);
+
+            if (ud->jitter == (ngx_msec_t) NGX_ERROR) {
+                ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                                   "invalid jitter value "
+                                   "\"%V\"", &value[i]);
+                return NGX_CONF_ERROR;
+            }
+
+            continue;
+        }
+
+        if (ngx_strncmp(value[i].data, "max=", 4) == 0) {
+            s.data = value[i].data + 4;
+            s.len = value[i].len - 4;
+
+            ud->max = ngx_parse_time(&s, 0);
+
+            if (ud->max == (ngx_msec_t) NGX_ERROR) {
+                ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                                   "invalid max value "
+                                   "\"%V\"", &value[i]);
+                return NGX_CONF_ERROR;
+            }
+
+            continue;
+        }
+
+        if (ngx_strcmp(value[i].data, "exponent") == 0) {
+            ud->exponent = 1;
+            continue;
+        }
+
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "invalid parameter \"%V\"",
+                           &value[i]);
+        return NGX_CONF_ERROR;
+    }
+
+    if (ud->exponent && !ud->max) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "\"max=\" is required when "
+                           "\"exponent\" is specified");
+        return NGX_CONF_ERROR;
+    }
+
+    ucf->next_upstream_delay = ud;
 
     return NGX_CONF_OK;
 }

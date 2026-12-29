@@ -163,12 +163,22 @@ typedef struct {
 
 
 typedef struct {
+    ngx_msec_t                       delay;
+    ngx_msec_t                       jitter;
+    ngx_msec_t                       max;
+    ngx_flag_t                       exponent;
+} ngx_http_upstream_delay_t;
+
+
+typedef struct {
     ngx_http_upstream_srv_conf_t    *upstream;
 
     ngx_msec_t                       connect_timeout;
     ngx_msec_t                       send_timeout;
     ngx_msec_t                       read_timeout;
     ngx_msec_t                       next_upstream_timeout;
+
+    ngx_http_upstream_delay_t        *next_upstream_delay;
 
     size_t                           send_lowat;
     size_t                           buffer_size;
@@ -392,6 +402,9 @@ struct ngx_http_upstream_s {
 
     ngx_msec_t                       start_time;
 
+    ngx_event_t                      connect_event;
+    ngx_msec_t                       connect_delay;
+
     ngx_http_upstream_state_t       *state;
 
     ngx_str_t                        method;
@@ -449,6 +462,8 @@ ngx_http_upstream_srv_conf_t *ngx_http_upstream_add(ngx_conf_t *cf,
     ngx_url_t *u, ngx_uint_t flags);
 char *ngx_http_upstream_bind_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf);
+char *ngx_http_upstream_next_upstream_delay_set_slot(ngx_conf_t *cf,
+    ngx_command_t *cmd, void *conf);
 char *ngx_http_upstream_param_set_slot(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf);
 ngx_int_t ngx_http_upstream_hide_headers_hash(ngx_conf_t *cf,
