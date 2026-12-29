@@ -1,0 +1,14 @@
+{
+  "name": "nginx",
+  "description": "NGINX agent skills",
+  "owner": {
+    "name": "NGINX",
+    "url": "https://nginx.org/"
+  },
+  "plugins": [
+    {
+      "name": "nginx",
+      "source": "./plugins/nginx"
+    }
+  ]
+}
