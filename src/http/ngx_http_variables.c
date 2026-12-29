@@ -2218,7 +2218,7 @@ ngx_http_variable_request_body(ngx_http_request_t *r,
         v->valid = 1;
         v->no_cacheable = 0;
         v->not_found = 0;
-        v->data = buf->pos;
+        v->data = v->len ? buf->pos : (u_char *) "";
 
         return NGX_OK;
     }
@@ -2241,7 +2241,10 @@ ngx_http_variable_request_body(ngx_http_request_t *r,
 
     for ( /* void */ ; cl; cl = cl->next) {
         buf = cl->buf;
-        p = ngx_cpymem(p, buf->pos, buf->last - buf->pos);
+
+        if (buf->pos != buf->last) {
+            p = ngx_cpymem(p, buf->pos, buf->last - buf->pos);
+        }
     }
 
     v->len = len;
