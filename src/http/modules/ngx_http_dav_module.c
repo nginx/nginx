@@ -621,6 +621,14 @@ ngx_http_dav_copy_move_handler(ngx_http_request_t *r)
         }
     }
 
+destination_location_error:
+
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                  "\"Destination\" URI \"%V\" must be within "
+                  "the DAV location",
+                  &dest->value);
+    return NGX_HTTP_BAD_REQUEST;
+
 invalid_destination:
 
     ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
@@ -661,6 +669,31 @@ destination_done:
                           "within location prefix when using \"alias\"",
                           &dest->value);
             return NGX_HTTP_BAD_REQUEST;
+        }
+
+    } else if (r->valid_location && !clcf->named && clcf->name.len
+               && clcf->name.data[0] == '/')
+    {
+        if (clcf->exact_match) {
+            if (duri.len != clcf->name.len
+                || ngx_filename_cmp(duri.data, clcf->name.data,
+                                    clcf->name.len)
+                   != 0)
+            {
+                goto destination_location_error;
+            }
+
+        } else {
+            if (duri.len < clcf->name.len
+                || ngx_filename_cmp(duri.data, clcf->name.data,
+                                    clcf->name.len)
+                   != 0
+                || (clcf->name.data[clcf->name.len - 1] != '/'
+                    && duri.len > clcf->name.len
+                    && duri.data[clcf->name.len] != '/'))
+            {
+                goto destination_location_error;
+            }
         }
     }
 
