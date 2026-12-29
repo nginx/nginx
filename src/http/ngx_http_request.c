@@ -3071,14 +3071,28 @@ ngx_http_finalize_connection(ngx_http_request_t *r)
 static ngx_int_t
 ngx_http_set_write_handler(ngx_http_request_t *r)
 {
+    ngx_uint_t                 discard;
     ngx_event_t               *wev;
     ngx_http_core_loc_conf_t  *clcf;
 
     r->http_state = NGX_HTTP_WRITING_REQUEST_STATE;
 
-    r->read_event_handler = (r == r->main && r->discard_body) ?
-                                ngx_http_discarded_request_body_handler:
-                                ngx_http_test_reading;
+    discard = (r == r->main && r->discard_body);
+
+#if (NGX_HTTP_V2)
+    if (r->stream) {
+        discard = 0;
+    }
+#endif
+
+#if (NGX_HTTP_V3)
+    if (r->connection->quic) {
+        discard = 0;
+    }
+#endif
+
+    r->read_event_handler = discard ? ngx_http_discarded_request_body_handler
+                                    : ngx_http_test_reading;
     r->write_event_handler = ngx_http_writer;
 
     wev = r->connection->write;
