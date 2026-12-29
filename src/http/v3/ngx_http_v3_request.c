@@ -711,6 +711,13 @@ ngx_http_v3_validate_header(ngx_http_request_t *r, ngx_str_t *name,
 
     r->invalid_header = 0;
 
+    if (name->len == 0) {
+        ngx_log_error(NGX_LOG_INFO, r->connection->log, 0,
+                      "client sent zero header name length");
+
+        return NGX_ERROR;
+    }
+
     cscf = ngx_http_get_module_srv_conf(r, ngx_http_core_module);
 
     for (i = (name->data[0] == ':'); i != name->len; i++) {
