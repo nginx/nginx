@@ -1894,7 +1894,7 @@ ngx_http_parse_unsafe_uri(ngx_http_request_t *r, ngx_str_t *uri,
     }
 
     if (p[0] == '.' && len > 1 && p[1] == '.'
-        && (len == 2 || ngx_path_separator(p[2])))
+        && (len == 2 || ngx_path_separator(p[2]) || p[2] == '?'))
     {
         goto unsafe;
     }
@@ -1929,7 +1929,7 @@ ngx_http_parse_unsafe_uri(ngx_http_request_t *r, ngx_str_t *uri,
             /* detect "/../" and "/.." */
 
             if (p[0] == '.' && p[1] == '.'
-                && (len == 3 || ngx_path_separator(p[2])))
+                && (len == 3 || ngx_path_separator(p[2]) || p[2] == '?'))
             {
                 goto unsafe;
             }
