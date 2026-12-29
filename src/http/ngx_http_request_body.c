@@ -937,10 +937,9 @@ ngx_http_discard_request_body_filter(ngx_http_request_t *r, ngx_buf_t *b)
 }
 
 
-static ngx_int_t
-ngx_http_test_expect(ngx_http_request_t *r)
+ngx_uint_t
+ngx_http_expect_continue(ngx_http_request_t *r)
 {
-    ngx_int_t   n;
     ngx_str_t  *expect;
 
     if (r->expect_tested
@@ -954,20 +953,27 @@ ngx_http_test_expect(ngx_http_request_t *r)
 #endif
        )
     {
+        return 0;
+    }
+
+    expect = &r->headers_in.expect->value;
+
+    return expect->len == sizeof("100-continue") - 1
+           && ngx_strncasecmp(expect->data, (u_char *) "100-continue",
+                              sizeof("100-continue") - 1) == 0;
+}
+
+
+static ngx_int_t
+ngx_http_test_expect(ngx_http_request_t *r)
+{
+    ngx_int_t  n;
+
+    if (!ngx_http_expect_continue(r)) {
         return NGX_OK;
     }
 
     r->expect_tested = 1;
-
-    expect = &r->headers_in.expect->value;
-
-    if (expect->len != sizeof("100-continue") - 1
-        || ngx_strncasecmp(expect->data, (u_char *) "100-continue",
-                           sizeof("100-continue") - 1)
-           != 0)
-    {
-        return NGX_OK;
-    }
 
     ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                    "send 100 Continue");
@@ -1077,6 +1083,8 @@ ngx_http_request_body_length_filter(ngx_http_request_t *r, ngx_chain_t *in)
         *ll = tl;
         ll = &tl->next;
     }
+
+    rb->received = r->headers_in.content_length_n - rb->rest;
 
     rc = ngx_http_top_request_body_filter(r, out);
 

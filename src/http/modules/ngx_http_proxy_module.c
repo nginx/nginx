@@ -375,6 +375,13 @@ static ngx_command_t  ngx_http_proxy_commands[] = {
       offsetof(ngx_http_proxy_loc_conf_t, upstream.pass_request_headers),
       NULL },
 
+    { ngx_string("proxy_pass_expect"),
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_FLAG,
+      ngx_conf_set_flag_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_proxy_loc_conf_t, pass_expect),
+      NULL },
+
     { ngx_string("proxy_pass_request_body"),
       NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_FLAG,
       ngx_conf_set_flag_slot,
@@ -959,6 +966,19 @@ ngx_http_proxy_handler(ngx_http_request_t *r)
 
     u->accel = 1;
 
+    if (plcf->pass_expect && !plcf->headers.expect_set
+        && plcf->http_version == NGX_HTTP_VERSION_11
+        && r == r->main && r->request_body == NULL && !r->discard_body
+        && plcf->upstream.pass_request_body && plcf->body_values == NULL
+        && (r->headers_in.content_length_n > 0 || r->headers_in.chunked)
+        && ngx_http_expect_continue(r))
+    {
+        /* Send headers upstream while the client waits for a decision. */
+        u->expect_continue = 1;
+        r->expect_tested = 1;
+        r->request_body_no_buffering = 1;
+    }
+
     if (!plcf->upstream.request_buffering
         && plcf->body_values == NULL && plcf->upstream.pass_request_body
         && (!r->headers_in.chunked
@@ -1314,6 +1334,10 @@ ngx_http_proxy_create_request(ngx_http_request_t *r)
         ctx->internal_body_length = r->headers_in.content_length_n;
     }
 
+    if (u->expect_continue) {
+        len += sizeof("Expect: 100-continue" CRLF) - 1;
+    }
+
     if (host.len) {
         len += sizeof("Host: ") - 1 + host.len + sizeof(CRLF) - 1;
     }
@@ -1426,6 +1450,11 @@ ngx_http_proxy_create_request(ngx_http_request_t *r)
     } else {
         b->last = ngx_cpymem(b->last, ngx_http_proxy_version,
                              sizeof(ngx_http_proxy_version) - 1);
+    }
+
+    if (u->expect_continue) {
+        b->last = ngx_cpymem(b->last, "Expect: 100-continue" CRLF,
+                             sizeof("Expect: 100-continue" CRLF) - 1);
     }
 
     if (host.len) {
@@ -1851,6 +1880,11 @@ ngx_http_proxy_process_status_line(ngx_http_request_t *r)
         return NGX_OK;
     }
 
+    if (ctx->status.code == NGX_HTTP_CONTINUE) {
+        u->process_header = ngx_http_proxy_process_header;
+        return ngx_http_proxy_process_header(r);
+    }
+
     if (u->state && u->state->status == 0) {
         u->state->status = ctx->status.code;
     }
@@ -1898,6 +1932,7 @@ ngx_http_proxy_process_header(ngx_http_request_t *r)
     ngx_http_upstream_header_t     *hh;
     ngx_http_upstream_main_conf_t  *umcf;
 
+    ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
     umcf = ngx_http_get_module_main_conf(r, ngx_http_upstream_module);
 
     for ( ;; ) {
@@ -1905,6 +1940,10 @@ ngx_http_proxy_process_header(ngx_http_request_t *r)
         rc = ngx_http_parse_header_line(r, &r->upstream->buffer, 1);
 
         if (rc == NGX_OK) {
+
+            if (ctx->status.code == NGX_HTTP_CONTINUE) {
+                continue;
+            }
 
             /* a header line has been parsed successfully */
 
@@ -1969,9 +2008,13 @@ ngx_http_proxy_process_header(ngx_http_request_t *r)
             ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                            "http proxy header done");
 
-            ctx = ngx_http_get_module_ctx(r, ngx_http_proxy_module);
+            if (ctx->status.code == NGX_HTTP_CONTINUE
+                || ctx->status.code == NGX_HTTP_EARLY_HINTS)
+            {
+                rc = ctx->status.code == NGX_HTTP_CONTINUE
+                     ? NGX_HTTP_UPSTREAM_CONTINUE
+                     : NGX_HTTP_UPSTREAM_EARLY_HINTS;
 
-            if (r->upstream->headers_in.status_n == NGX_HTTP_EARLY_HINTS) {
                 ctx->status.code = 0;
                 ctx->status.count = 0;
                 ctx->status.start = NULL;
@@ -1980,7 +2023,7 @@ ngx_http_proxy_process_header(ngx_http_request_t *r)
                 r->upstream->process_header =
                                             ngx_http_proxy_process_status_line;
                 r->state = 0;
-                return NGX_HTTP_UPSTREAM_EARLY_HINTS;
+                return rc;
             }
 
             /*
@@ -2091,8 +2134,7 @@ ngx_http_proxy_input_filter_init(void *data)
         || u->headers_in.status_n == NGX_HTTP_NOT_MODIFIED
         || ctx->head)
     {
-        /* 1xx, 204, and 304 and replies to HEAD requests */
-        /* no 1xx since we don't send Expect and Upgrade */
+        /* 204, 304 and replies to HEAD requests */
 
         u->pipe->length = 0;
         u->length = 0;
@@ -3653,6 +3695,7 @@ ngx_http_proxy_create_loc_conf(ngx_conf_t *cf)
     conf->cookie_paths = NGX_CONF_UNSET_PTR;
     conf->cookie_flags = NGX_CONF_UNSET_PTR;
 
+    conf->pass_expect = NGX_CONF_UNSET;
     conf->http_version = NGX_CONF_UNSET_UINT;
 
     conf->headers_hash_max_size = NGX_CONF_UNSET_UINT;
@@ -4068,6 +4111,8 @@ ngx_http_proxy_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
 
     ngx_conf_merge_ptr_value(conf->cookie_flags, prev->cookie_flags, NULL);
 
+    ngx_conf_merge_value(conf->pass_expect, prev->pass_expect, 0);
+
     ngx_conf_merge_uint_value(conf->http_version, prev->http_version,
                               NGX_HTTP_VERSION_11);
 
@@ -4231,6 +4276,13 @@ ngx_http_proxy_init_headers(ngx_conf_t *cf, ngx_http_proxy_loc_conf_t *conf,
 
         src = conf->headers_source->elts;
         for (i = 0; i < conf->headers_source->nelts; i++) {
+
+            if (src[i].key.len == sizeof("Expect") - 1
+                && ngx_strncasecmp(src[i].key.data, (u_char *) "Expect",
+                                   sizeof("Expect") - 1) == 0)
+            {
+                headers->expect_set = 1;
+            }
 
             if (src[i].key.len == 4
                 && ngx_strncasecmp(src[i].key.data, (u_char *) "Host", 4) == 0)
