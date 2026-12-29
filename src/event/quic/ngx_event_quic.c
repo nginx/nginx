@@ -426,6 +426,13 @@ ngx_quic_input_handler(ngx_event_t *rev)
     if (c->close) {
         c->close = 0;
 
+        if (c->error) {
+            qc->error = NGX_QUIC_ERR_NO_ERROR;
+            qc->error_reason = "shutdown timeout";
+            ngx_quic_close_connection(c, NGX_ERROR);
+            return;
+        }
+
         if (!ngx_exiting || !qc->streams.initialized) {
             qc->error = NGX_QUIC_ERR_NO_ERROR;
             qc->error_reason = "graceful shutdown";
@@ -458,8 +465,10 @@ ngx_quic_input_handler(ngx_event_t *rev)
 
     /* rc == NGX_OK */
 
-    qc->send_timer_set = 0;
-    ngx_add_timer(rev, qc->tp.max_idle_timeout);
+    if (!qc->closing) {
+        qc->send_timer_set = 0;
+        ngx_add_timer(rev, qc->tp.max_idle_timeout);
+    }
 
     ngx_quic_connstate_dbg(c);
 }
@@ -552,17 +561,15 @@ ngx_quic_close_connection(ngx_connection_t *c, ngx_int_t rc)
         qc->closing = 1;
     }
 
-    if (rc == NGX_ERROR && qc->close.timer_set) {
-        /* do not wait for timer in case of fatal error */
-        ngx_del_timer(&qc->close);
-    }
+    if (rc == NGX_ERROR) {
+        if (qc->close.timer_set) {
+            /* do not wait for timer in case of fatal error */
+            ngx_del_timer(&qc->close);
+        }
 
-    if (ngx_quic_close_streams(c, qc) == NGX_AGAIN) {
-        return;
-    }
-
-    if (qc->push.timer_set) {
-        ngx_del_timer(&qc->push);
+        if (c->read->timer_set) {
+            ngx_del_timer(c->read);
+        }
     }
 
     if (qc->pto.timer_set) {
@@ -573,12 +580,22 @@ ngx_quic_close_connection(ngx_connection_t *c, ngx_int_t rc)
         ngx_del_timer(&qc->path_validation);
     }
 
+    rc = ngx_quic_close_streams(c, qc);
+
+    if (qc->push.timer_set) {
+        ngx_del_timer(&qc->push);
+    }
+
     if (qc->push.posted) {
         ngx_delete_posted_event(&qc->push);
     }
 
     if (qc->key_update.posted) {
         ngx_delete_posted_event(&qc->key_update);
+    }
+
+    if (rc == NGX_AGAIN) {
+        return;
     }
 
     if (qc->close.timer_set) {

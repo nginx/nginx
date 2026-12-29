@@ -562,6 +562,10 @@ ngx_quic_init_stream_handler(ngx_event_t *ev)
 
     ngx_log_debug0(NGX_LOG_DEBUG_EVENT, c->log, 0, "quic init stream");
 
+    if (c->close) {
+        return;
+    }
+
     if ((qs->id & NGX_QUIC_STREAM_UNIDIRECTIONAL) == 0) {
         c->write->active = 1;
         c->write->ready = 1;
