@@ -56,6 +56,8 @@ static ngx_int_t ngx_http_dav_copy_dir_time(ngx_tree_ctx_t *ctx,
 static ngx_int_t ngx_http_dav_copy_tree_file(ngx_tree_ctx_t *ctx,
     ngx_str_t *path);
 
+static ngx_int_t ngx_http_dav_test_unmodified(ngx_http_request_t *r,
+    ngx_file_info_t *fi);
 static ngx_int_t ngx_http_dav_depth(ngx_http_request_t *r, ngx_int_t dflt);
 static ngx_int_t ngx_http_dav_error(ngx_log_t *log, ngx_err_t err,
     ngx_int_t not_found, char *failed, u_char *path);
@@ -261,6 +263,18 @@ ngx_http_dav_put_handler(ngx_http_request_t *r)
             ngx_http_finalize_request(r, NGX_HTTP_CONFLICT);
             return;
         }
+
+        if (ngx_http_dav_test_unmodified(r, &fi) != NGX_OK) {
+
+            if (ngx_delete_file(temp->data) == NGX_FILE_ERROR) {
+                ngx_log_error(NGX_LOG_CRIT, r->connection->log, ngx_errno,
+                              ngx_delete_file_n " \"%s\" failed",
+                              temp->data);
+            }
+
+            ngx_http_finalize_request(r, NGX_HTTP_PRECONDITION_FAILED);
+            return;
+        }
     }
 
     dlcf = ngx_http_get_module_loc_conf(r, ngx_http_dav_module);
@@ -393,6 +407,10 @@ ok:
         }
 
         dir = 0;
+    }
+
+    if (ngx_http_dav_test_unmodified(r, &fi) != NGX_OK) {
+        return NGX_HTTP_PRECONDITION_FAILED;
     }
 
     rc = ngx_http_dav_delete_path(r, &path, dir);
@@ -790,6 +808,10 @@ overwrite_done:
                                   path.data);
     }
 
+    if (ngx_http_dav_test_unmodified(r, &fi) != NGX_OK) {
+        return NGX_HTTP_PRECONDITION_FAILED;
+    }
+
     if (ngx_is_dir(&fi)) {
 
         if (r->uri.data[r->uri.len - 1] != '/') {
@@ -1083,6 +1105,31 @@ ngx_http_dav_copy_tree_file(ngx_tree_ctx_t *ctx, ngx_str_t *path)
     ngx_free(file);
 
     return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_dav_test_unmodified(ngx_http_request_t *r, ngx_file_info_t *fi)
+{
+    time_t            date;
+    ngx_table_elt_t  *h;
+
+    h = r->headers_in.if_unmodified_since;
+
+    if (h == NULL) {
+        return NGX_OK;
+    }
+
+    date = ngx_parse_http_time(h->value.data, h->value.len);
+
+    if (date == NGX_ERROR || date >= ngx_file_mtime(fi)) {
+        return NGX_OK;
+    }
+
+    ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                   "http dav \"%V\" was modified", &r->uri);
+
+    return NGX_DECLINED;
 }
 
 
