@@ -1105,6 +1105,13 @@ ngx_http_upstream_cache_send(ngx_http_request_t *r, ngx_http_upstream_t *u)
     c = r->cache;
 
     if (c->header_start == c->body_start) {
+
+        if (r->http_version >= NGX_HTTP_VERSION_20) {
+            ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                           "http upstream cached HTTP/0.9 response");
+            return NGX_HTTP_UPSTREAM_INVALID_HEADER;
+        }
+
         r->http_version = NGX_HTTP_VERSION_9;
         return ngx_http_cache_send(r);
     }
