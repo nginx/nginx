@@ -628,7 +628,7 @@ ngx_output_chain_copy_buf(ngx_output_chain_ctx_t *ctx)
             return (ngx_int_t) n;
         }
 
-        if (n != size) {
+        if (n == 0) {
             ngx_log_error(NGX_LOG_ALERT, ctx->pool->log, 0,
                           ngx_read_file_n " read only %z of %O from \"%s\"",
                           n, size, src->file->name.data);
@@ -655,7 +655,7 @@ ngx_output_chain_copy_buf(ngx_output_chain_ctx_t *ctx)
             dst->last_in_chain = src->last_in_chain;
 
         } else {
-            dst->flush = 0;
+            dst->flush = (n < size);
             dst->last_buf = 0;
             dst->last_in_chain = 0;
         }
