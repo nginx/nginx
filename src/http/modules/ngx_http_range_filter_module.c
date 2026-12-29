@@ -167,7 +167,8 @@ ngx_http_range_header_filter(ngx_http_request_t *r)
         return ngx_http_next_header_filter(r);
     }
 
-    if (r->headers_in.range == NULL
+    if (r->method != NGX_HTTP_GET
+        || r->headers_in.range == NULL
         || r->headers_in.range->value.len < 7
         || ngx_strncasecmp(r->headers_in.range->value.data,
                            (u_char *) "bytes=", 6)
