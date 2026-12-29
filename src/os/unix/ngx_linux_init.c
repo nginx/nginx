@@ -48,6 +48,8 @@ ngx_os_specific_init(ngx_log_t *log)
 
     ngx_os_io = ngx_linux_io;
 
+    ngx_tcp_nodelay_and_tcp_nopush = 1;
+
     return NGX_OK;
 }
 
