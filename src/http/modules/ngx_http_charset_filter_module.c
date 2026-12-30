@@ -437,7 +437,7 @@ ngx_http_source_charset(ngx_http_request_t *r, ngx_str_t *name)
     charset = lcf->source_charset;
 
     if (charset == NGX_HTTP_CHARSET_OFF) {
-        name->len = 0;
+        ngx_str_null(name);
         return charset;
     }
 
