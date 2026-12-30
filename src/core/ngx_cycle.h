@@ -86,6 +86,16 @@ struct ngx_cycle_s {
 };
 
 
+#if (NGX_HAVE_LANDLOCK)
+
+typedef struct {
+    ngx_str_t                 name;
+    ngx_uint_t                write;  /* unsigned  write:1; */
+} ngx_landlock_path_t;
+
+#endif
+
+
 typedef struct {
     ngx_flag_t                daemon;
     ngx_flag_t                master;
@@ -119,6 +129,10 @@ typedef struct {
     char                    **environment;
 
     ngx_uint_t                transparent;  /* unsigned  transparent:1; */
+
+#if (NGX_HAVE_LANDLOCK)
+    ngx_array_t               landlock_paths;  /* ngx_landlock_path_t */
+#endif
 } ngx_core_conf_t;
 
 
