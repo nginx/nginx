@@ -63,9 +63,14 @@ END
             *)  ngx_prefix="$PWD/$OPENSSL/.openssl" ;;
         esac
 
+        ngx_openssl_deps="$NGX_MAKEFILE"
+        if [ $ZLIB != NONE -a $ZLIB != NO -a $ZLIB != YES ]; then
+            ngx_openssl_deps="$ngx_openssl_deps $ZLIB/libz.a"
+        fi
+
         cat << END                                            >> $NGX_MAKEFILE
 
-$OPENSSL/.openssl/include/openssl/ssl.h:	$NGX_MAKEFILE
+$OPENSSL/.openssl/include/openssl/ssl.h:	$ngx_openssl_deps
 	cd $OPENSSL \\
 	&& if [ -f Makefile ]; then \$(MAKE) clean; fi \\
 	&& ./config --prefix=$ngx_prefix no-shared no-threads $OPENSSL_OPT \\
