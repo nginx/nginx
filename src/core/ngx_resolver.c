@@ -552,8 +552,15 @@ ngx_resolve_name_done(ngx_resolver_ctx_t *ctx)
         ngx_resolver_free(r, ctx->srvs);
     }
 
-    if (ctx->state == NGX_AGAIN || ctx->state == NGX_RESOLVE_TIMEDOUT) {
+    /*
+     * an SRV resolve that went on to resolve its names is no longer on any
+     * waiting list and is reported directly, possibly with
+     * NGX_RESOLVE_TIMEDOUT; it is not a pending resolve
+     */
 
+    if ((ctx->state == NGX_AGAIN || ctx->state == NGX_RESOLVE_TIMEDOUT)
+        && ctx->nsrvs == 0)
+    {
         rn = ctx->node;
 
         if (rn) {
