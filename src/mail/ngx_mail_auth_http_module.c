@@ -1181,13 +1181,9 @@ ngx_mail_auth_http_create_request(ngx_mail_session_t *s, ngx_pool_t *pool,
             return NULL;
         }
 
-        protocol.len = ngx_strlen(protocol.data);
-
         if (ngx_ssl_get_cipher_name(c, pool, &cipher) != NGX_OK) {
             return NULL;
         }
-
-        cipher.len = ngx_strlen(cipher.data);
 
         if (ngx_ssl_get_curve(c, pool, &curve) != NGX_OK) {
             return NULL;

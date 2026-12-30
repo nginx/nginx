@@ -109,6 +109,8 @@ static char *ngx_stream_proxy_ssl_conf_command_check(ngx_conf_t *cf, void *post,
 static void ngx_stream_proxy_ssl_init_connection(ngx_stream_session_t *s);
 static void ngx_stream_proxy_ssl_handshake(ngx_connection_t *pc);
 static void ngx_stream_proxy_ssl_save_session(ngx_connection_t *c);
+static ngx_int_t ngx_stream_proxy_ssl_set_state(ngx_stream_session_t *s,
+    ngx_connection_t *pc);
 static ngx_int_t ngx_stream_proxy_ssl_name(ngx_stream_session_t *s);
 static ngx_int_t ngx_stream_proxy_ssl_alpn(ngx_stream_session_t *s);
 static ngx_int_t ngx_stream_proxy_ssl_certificate(ngx_stream_session_t *s);
@@ -1342,6 +1344,13 @@ ngx_stream_proxy_ssl_init_connection(ngx_stream_session_t *s)
         }
     }
 
+    u->state->ssl_state = ngx_pcalloc(s->connection->pool,
+                                    sizeof(ngx_stream_upstream_ssl_state_t));
+    if (u->state->ssl_state == NULL) {
+        ngx_stream_proxy_finalize(s, NGX_STREAM_INTERNAL_SERVER_ERROR);
+        return;
+    }
+
     s->connection->log->action = "SSL handshaking to upstream";
 
     rc = ngx_ssl_handshake(pc);
@@ -1372,7 +1381,14 @@ ngx_stream_proxy_ssl_handshake(ngx_connection_t *pc)
 
     pscf = ngx_stream_get_module_srv_conf(s, ngx_stream_proxy_module);
 
+    u = s->upstream;
+
     if (pc->ssl->handshaked) {
+
+        if (ngx_stream_proxy_ssl_set_state(s, pc) != NGX_OK) {
+            ngx_stream_proxy_finalize(s, NGX_STREAM_INTERNAL_SERVER_ERROR);
+            return;
+        }
 
         if (pscf->ssl_verify) {
             rc = SSL_get_verify_result(pc->ssl->connection);
@@ -1384,8 +1400,6 @@ ngx_stream_proxy_ssl_handshake(ngx_connection_t *pc)
                 goto failed;
             }
 
-            u = s->upstream;
-
             if (ngx_ssl_check_host(pc, &u->ssl_name) != NGX_OK) {
                 ngx_log_error(NGX_LOG_ERR, pc->log, 0,
                               "upstream SSL certificate does not match \"%V\"",
@@ -1393,6 +1407,8 @@ ngx_stream_proxy_ssl_handshake(ngx_connection_t *pc)
                 goto failed;
             }
         }
+
+        u->state->ssl_state->success = 1;
 
         if (pc->write->timer_set) {
             ngx_del_timer(pc->write);
@@ -1419,6 +1435,41 @@ ngx_stream_proxy_ssl_save_session(ngx_connection_t *c)
     u = s->upstream;
 
     u->peer.save_session(&u->peer, u->peer.data);
+}
+
+
+static ngx_int_t
+ngx_stream_proxy_ssl_set_state(ngx_stream_session_t *s, ngx_connection_t *pc)
+{
+    ngx_pool_t                       *pool;
+    ngx_stream_upstream_ssl_state_t  *sst;
+
+    pool = s->connection->pool;
+    sst = s->upstream->state->ssl_state;
+
+    if (ngx_ssl_get_protocol(pc, pool, &sst->protocol) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_ssl_get_cipher_name(pc, pool, &sst->cipher) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_ssl_get_curve(pc, pool, &sst->curve) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    /* the upstream server is our peer */
+
+    if (ngx_ssl_get_client_sigalg(pc, pool, &sst->sigalg) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_ssl_get_session_reused(pc, pool, &sst->session_reused) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    return NGX_OK;
 }
 
 

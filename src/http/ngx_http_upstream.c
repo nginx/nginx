@@ -198,10 +198,16 @@ static void ngx_http_upstream_ssl_handshake_handler(ngx_connection_t *c);
 static void ngx_http_upstream_ssl_handshake(ngx_http_request_t *,
     ngx_http_upstream_t *u, ngx_connection_t *c);
 static void ngx_http_upstream_ssl_save_session(ngx_connection_t *c);
+static ngx_int_t ngx_http_upstream_ssl_set_state(ngx_http_request_t *r,
+    ngx_http_upstream_t *u, ngx_connection_t *c);
 static ngx_int_t ngx_http_upstream_ssl_name(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_connection_t *c);
 static ngx_int_t ngx_http_upstream_ssl_certificate(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_connection_t *c);
+static ngx_int_t ngx_http_upstream_ssl_status_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data);
+static ngx_int_t ngx_http_upstream_ssl_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data);
 #endif
 
 
@@ -473,6 +479,39 @@ static ngx_http_variable_t  ngx_http_upstream_vars[] = {
 
     { ngx_string("upstream_cookie_"), NULL, ngx_http_upstream_cookie_variable,
       0, NGX_HTTP_VAR_NOCACHEABLE|NGX_HTTP_VAR_PREFIX, 0 },
+
+#if (NGX_HTTP_SSL)
+
+    { ngx_string("upstream_ssl_status"), NULL,
+      ngx_http_upstream_ssl_status_variable, 0,
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_ssl_protocol"), NULL,
+      ngx_http_upstream_ssl_variable,
+      offsetof(ngx_http_upstream_ssl_state_t, protocol),
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_ssl_cipher"), NULL,
+      ngx_http_upstream_ssl_variable,
+      offsetof(ngx_http_upstream_ssl_state_t, cipher),
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_ssl_curve"), NULL,
+      ngx_http_upstream_ssl_variable,
+      offsetof(ngx_http_upstream_ssl_state_t, curve),
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_ssl_sigalg"), NULL,
+      ngx_http_upstream_ssl_variable,
+      offsetof(ngx_http_upstream_ssl_state_t, sigalg),
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_ssl_session_reused"), NULL,
+      ngx_http_upstream_ssl_variable,
+      offsetof(ngx_http_upstream_ssl_state_t, session_reused),
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+#endif
 
       ngx_http_null_variable
 };
@@ -1740,9 +1779,23 @@ ngx_http_upstream_connect(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
 #if (NGX_HTTP_SSL)
 
-    if (u->ssl && c->ssl == NULL) {
-        ngx_http_upstream_ssl_init_connection(r, u, c);
-        return;
+    if (u->ssl) {
+        if (c->ssl == NULL) {
+            ngx_http_upstream_ssl_init_connection(r, u, c);
+            return;
+        }
+
+        u->state->ssl_state = ngx_pcalloc(r->pool,
+                                      sizeof(ngx_http_upstream_ssl_state_t));
+        if (u->state->ssl_state == NULL
+            || ngx_http_upstream_ssl_set_state(r, u, c) != NGX_OK)
+        {
+            ngx_http_upstream_finalize_request(r, u,
+                                               NGX_HTTP_INTERNAL_SERVER_ERROR);
+            return;
+        }
+
+        u->state->ssl_state->success = 1;
     }
 
 #endif
@@ -1831,6 +1884,14 @@ ngx_http_upstream_ssl_init_connection(ngx_http_request_t *r,
         }
     }
 
+    u->state->ssl_state = ngx_pcalloc(r->pool,
+                                      sizeof(ngx_http_upstream_ssl_state_t));
+    if (u->state->ssl_state == NULL) {
+        ngx_http_upstream_finalize_request(r, u,
+                                           NGX_HTTP_INTERNAL_SERVER_ERROR);
+        return;
+    }
+
     r->connection->log->action = "SSL handshaking to upstream";
 
     rc = ngx_ssl_handshake(c);
@@ -1880,6 +1941,12 @@ ngx_http_upstream_ssl_handshake(ngx_http_request_t *r, ngx_http_upstream_t *u,
 
     if (c->ssl->handshaked) {
 
+        if (ngx_http_upstream_ssl_set_state(r, u, c) != NGX_OK) {
+            ngx_http_upstream_finalize_request(r, u,
+                                               NGX_HTTP_INTERNAL_SERVER_ERROR);
+            return;
+        }
+
         if (u->conf->ssl_verify) {
             rc = SSL_get_verify_result(c->ssl->connection);
 
@@ -1902,6 +1969,8 @@ ngx_http_upstream_ssl_handshake(ngx_http_request_t *r, ngx_http_upstream_t *u,
             c->sendfile = 0;
             u->output.sendfile = 0;
         }
+
+        u->state->ssl_state->success = 1;
 
         c->write->handler = ngx_http_upstream_handler;
         c->read->handler = ngx_http_upstream_handler;
@@ -1940,6 +2009,42 @@ ngx_http_upstream_ssl_save_session(ngx_connection_t *c)
     ngx_http_set_log_request(c->log, r);
 
     u->peer.save_session(&u->peer, u->peer.data);
+}
+
+
+static ngx_int_t
+ngx_http_upstream_ssl_set_state(ngx_http_request_t *r,
+    ngx_http_upstream_t *u, ngx_connection_t *c)
+{
+    ngx_http_upstream_ssl_state_t  *sst;
+
+    sst = u->state->ssl_state;
+
+    if (ngx_ssl_get_protocol(c, r->pool, &sst->protocol) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_ssl_get_cipher_name(c, r->pool, &sst->cipher) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_ssl_get_curve(c, r->pool, &sst->curve) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    /* the upstream server is our peer */
+
+    if (ngx_ssl_get_client_sigalg(c, r->pool, &sst->sigalg) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_ssl_get_session_reused(c, r->pool, &sst->session_reused)
+        != NGX_OK)
+    {
+        return NGX_ERROR;
+    }
+
+    return NGX_OK;
 }
 
 
@@ -6339,6 +6444,165 @@ ngx_http_upstream_cookie_variable(ngx_http_request_t *r,
 
     return NGX_OK;
 }
+
+
+#if (NGX_HTTP_SSL)
+
+static ngx_int_t
+ngx_http_upstream_ssl_status_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data)
+{
+    u_char                         *p;
+    size_t                          len;
+    ngx_uint_t                      i;
+    ngx_http_upstream_state_t      *state;
+    ngx_http_upstream_ssl_state_t  *sst;
+
+    v->valid = 1;
+    v->no_cacheable = 0;
+    v->not_found = 0;
+
+    if (r->upstream_states == NULL || r->upstream_states->nelts == 0) {
+        v->not_found = 1;
+        return NGX_OK;
+    }
+
+    len = r->upstream_states->nelts * (sizeof("SUCCESS") - 1 + 2);
+
+    p = ngx_pnalloc(r->pool, len);
+    if (p == NULL) {
+        return NGX_ERROR;
+    }
+
+    v->data = p;
+
+    i = 0;
+    state = r->upstream_states->elts;
+
+    for ( ;; ) {
+        sst = state[i].ssl_state;
+
+        if (sst == NULL) {
+            *p++ = '-';
+
+        } else if (sst->success) {
+            p = ngx_cpymem(p, "SUCCESS", sizeof("SUCCESS") - 1);
+
+        } else {
+            p = ngx_cpymem(p, "FAILED", sizeof("FAILED") - 1);
+        }
+
+        if (++i == r->upstream_states->nelts) {
+            break;
+        }
+
+        if (state[i].peer) {
+            *p++ = ',';
+            *p++ = ' ';
+
+        } else {
+            *p++ = ' ';
+            *p++ = ':';
+            *p++ = ' ';
+
+            if (++i == r->upstream_states->nelts) {
+                break;
+            }
+
+            continue;
+        }
+    }
+
+    v->len = p - v->data;
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_upstream_ssl_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data)
+{
+    u_char                         *p;
+    size_t                          len;
+    ngx_uint_t                      i;
+    ngx_str_t                      *str;
+    ngx_http_upstream_state_t      *state;
+    ngx_http_upstream_ssl_state_t  *sst;
+
+    v->valid = 1;
+    v->no_cacheable = 0;
+    v->not_found = 0;
+
+    if (r->upstream_states == NULL || r->upstream_states->nelts == 0) {
+        v->not_found = 1;
+        return NGX_OK;
+    }
+
+    len = 0;
+    state = r->upstream_states->elts;
+
+    for (i = 0; i < r->upstream_states->nelts; i++) {
+        sst = state[i].ssl_state;
+        str = sst ? (ngx_str_t *) ((char *) sst + data) : NULL;
+
+        if (str && str->len) {
+            len += str->len;
+
+        } else {
+            len += 1;
+        }
+
+        len += 2;
+    }
+
+    p = ngx_pnalloc(r->pool, len);
+    if (p == NULL) {
+        return NGX_ERROR;
+    }
+
+    v->data = p;
+
+    i = 0;
+
+    for ( ;; ) {
+        sst = state[i].ssl_state;
+        str = sst ? (ngx_str_t *) ((char *) sst + data) : NULL;
+
+        if (str && str->len) {
+            p = ngx_cpymem(p, str->data, str->len);
+
+        } else {
+            *p++ = '-';
+        }
+
+        if (++i == r->upstream_states->nelts) {
+            break;
+        }
+
+        if (state[i].peer) {
+            *p++ = ',';
+            *p++ = ' ';
+
+        } else {
+            *p++ = ' ';
+            *p++ = ':';
+            *p++ = ' ';
+
+            if (++i == r->upstream_states->nelts) {
+                break;
+            }
+
+            continue;
+        }
+    }
+
+    v->len = p - v->data;
+
+    return NGX_OK;
+}
+
+#endif
 
 
 #if (NGX_HTTP_CACHE)

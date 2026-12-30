@@ -547,7 +547,6 @@ ngx_http_ssl_static_variable(ngx_http_request_t *r,
 {
     ngx_ssl_variable_handler_pt  handler = (ngx_ssl_variable_handler_pt) data;
 
-    size_t     len;
     ngx_str_t  s;
 
     if (r->connection->ssl) {
@@ -555,10 +554,7 @@ ngx_http_ssl_static_variable(ngx_http_request_t *r,
         (void) handler(r->connection, NULL, &s);
 
         v->data = s.data;
-
-        for (len = 0; v->data[len]; len++) { /* void */ }
-
-        v->len = len;
+        v->len = s.len;
         v->valid = 1;
         v->no_cacheable = 0;
         v->not_found = 0;
