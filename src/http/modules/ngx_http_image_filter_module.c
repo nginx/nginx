@@ -676,7 +676,7 @@ ngx_http_image_size(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
 {
     u_char      *p, *last;
     size_t       len, app;
-    ngx_uint_t   width, height;
+    ngx_uint_t   width, height, frame_width, frame_height;
 
     p = ctx->image;
 
@@ -746,12 +746,91 @@ ngx_http_image_size(ngx_http_request_t *r, ngx_http_image_filter_ctx_t *ctx)
 
     case NGX_HTTP_IMAGE_GIF:
 
-        if (ctx->length < 10) {
+        if (ctx->length < 13) {
             return NGX_DECLINED;
         }
 
         width = p[7] * 256 + p[6];
         height = p[9] * 256 + p[8];
+
+        /*
+         * The logical screen size alone does not describe the first
+         * frame: a frame larger than the logical screen is rejected
+         * by libgd, but some decoders enlarge the image to fit it.
+         * Such an image must not be passed through as is based on
+         * the logical screen size, so locate the first image
+         * descriptor, skipping the global color table and any
+         * extensions, and consider the size unknown unless the
+         * frame is confined to the logical screen.
+         */
+
+        last = p + ctx->length;
+        p += 13;
+
+        if (p[-3] & 0x80) {
+            len = 3 * (2 << (p[-3] & 0x07));
+
+            if ((size_t) (last - p) < len) {
+                return NGX_DECLINED;
+            }
+
+            p += len;
+        }
+
+        for ( ;; ) {
+
+            if (p >= last) {
+                return NGX_DECLINED;
+            }
+
+            if (*p == 0x21) {
+
+                /* extension: label followed by sub-blocks */
+
+                if (last - p < 2) {
+                    return NGX_DECLINED;
+                }
+
+                p += 2;
+
+                for ( ;; ) {
+
+                    if (p >= last) {
+                        return NGX_DECLINED;
+                    }
+
+                    len = *p++;
+
+                    if (len == 0) {
+                        break;
+                    }
+
+                    if ((size_t) (last - p) < len) {
+                        return NGX_DECLINED;
+                    }
+
+                    p += len;
+                }
+
+                continue;
+            }
+
+            if (*p != 0x2c || last - p < 10) {
+                return NGX_DECLINED;
+            }
+
+            frame_width = p[6] * 256 + p[5];
+            frame_height = p[8] * 256 + p[7];
+
+            if (frame_width == 0 || frame_height == 0
+                || p[2] * 256 + p[1] + frame_width > width
+                || p[4] * 256 + p[3] + frame_height > height)
+            {
+                return NGX_DECLINED;
+            }
+
+            break;
+        }
 
         break;
 
