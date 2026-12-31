@@ -123,6 +123,8 @@ See our [Rate Limiting with NGINX](https://blog.nginx.org/blog/rate-limiting-ngi
 ## Content caching
 See [A Guide to Caching with NGINX and NGINX Plus](https://blog.nginx.org/blog/nginx-caching-guide) blog post for an overview of how to use NGINX as a content cache (e.g. edge server of a content delivery network).
 
+Below [`proxy_cache_min_uses`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_cache_min_uses), NGINX forwards `Range` by default. If the origin ignores it, NGINX preserves the full response even when a change to `Vary` refreshes an expired entry.
+
 # Building from source
 The following steps can be used to build NGINX from source code available in this repository.
 

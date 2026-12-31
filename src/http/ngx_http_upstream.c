@@ -677,6 +677,13 @@ ngx_http_upstream_init_request(ngx_http_request_t *r)
         return;
     }
 
+#if (NGX_HTTP_CACHE)
+    if (r->cache && r->cache->vary_update) {
+        /* Evaluate cacheability after forming the upstream request. */
+        u->cacheable = 1;
+    }
+#endif
+
     if (ngx_http_upstream_set_local(r, u, u->conf->local) != NGX_OK) {
         ngx_http_finalize_request(r, NGX_HTTP_INTERNAL_SERVER_ERROR);
         return;
@@ -1044,6 +1051,7 @@ ngx_http_upstream_cache(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
     if (ngx_http_upstream_cache_check_range(r, u) == NGX_DECLINED) {
         u->cacheable = 0;
+        c->vary_update = 0;
     }
 
     r->cached = 0;
@@ -1200,7 +1208,7 @@ ngx_http_upstream_cache_check_range(ngx_http_request_t *r,
     h = r->headers_in.range;
 
     if (h == NULL
-        || !u->cacheable
+        || (!u->cacheable && !r->cache->vary_update)
         || u->conf->cache_max_range_offset == NGX_MAX_OFF_T_VALUE)
     {
         return NGX_OK;
@@ -3019,7 +3027,7 @@ ngx_http_upstream_intercept_errors(ngx_http_request_t *r,
                     u->cacheable = 0;
                 }
 
-                if (u->cacheable) {
+                if (u->cacheable && !r->cache->vary_update) {
                     time_t  valid;
 
                     valid = r->cache->valid_sec;
@@ -3234,6 +3242,27 @@ ngx_http_upstream_process_headers(ngx_http_request_t *r, ngx_http_upstream_t *u)
     r->headers_out.status_line = u->headers_in.status_line;
 
     r->headers_out.content_length_n = u->headers_in.content_length_n;
+
+#if (NGX_HTTP_CACHE)
+    if (u->cacheable && r->cache->vary_update) {
+        if (u->buffering && u->headers_in.status_n == NGX_HTTP_OK) {
+            switch (ngx_http_file_cache_update_vary(r)) {
+
+            case NGX_OK:
+                break;
+
+            case NGX_ERROR:
+                return NGX_ERROR;
+
+            default: /* NGX_DECLINED */
+                u->cacheable = 0;
+            }
+
+        } else {
+            u->cacheable = 0;
+        }
+    }
+#endif
 
     r->disable_not_modified = !u->cacheable;
 
@@ -4907,7 +4936,7 @@ ngx_http_upstream_finalize_request(ngx_http_request_t *r,
 
     if (r->cache) {
 
-        if (u->cacheable) {
+        if (u->cacheable && !r->cache->vary_update) {
 
             if (rc == NGX_HTTP_BAD_GATEWAY || rc == NGX_HTTP_GATEWAY_TIME_OUT) {
                 time_t  valid;
@@ -5932,7 +5961,13 @@ ngx_http_upstream_copy_allow_ranges(ngx_http_request_t *r,
         return NGX_OK;
     }
 
-    if (r->upstream->cacheable) {
+    /*
+     * A refetch below min_uses has already forwarded Range to the
+     * upstream.  Preserve its response even if a change to Vary
+     * allows us to cache the full representation.
+     */
+
+    if (r->upstream->cacheable && !r->cache->vary_update) {
         r->allow_ranges = 1;
         r->single_range = 1;
         return NGX_OK;

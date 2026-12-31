@@ -306,7 +306,7 @@ ngx_http_file_cache_open(ngx_http_request_t *r)
     }
 
     if (rc == NGX_AGAIN) {
-        return NGX_HTTP_CACHE_SCARCE;
+        goto scarce;
     }
 
     if (rc == NGX_OK) {
@@ -326,7 +326,7 @@ ngx_http_file_cache_open(ngx_http_request_t *r)
         if (c->min_uses > 1) {
 
             if (!test) {
-                return NGX_HTTP_CACHE_SCARCE;
+                goto scarce;
             }
 
             rv = NGX_HTTP_CACHE_SCARCE;
@@ -397,7 +397,11 @@ done:
         return ngx_http_file_cache_lock(r, c);
     }
 
-    return rv;
+scarce:
+
+    c->vary_update = (c->expired_main_uniq != 0);
+
+    return NGX_HTTP_CACHE_SCARCE;
 }
 
 
@@ -610,12 +614,38 @@ ngx_http_file_cache_read(ngx_http_request_t *r, ngx_http_cache_t *c)
         return NGX_DECLINED;
     }
 
+    /* Account for the file before a Vary mismatch reopens another key. */
+
+    cache = c->file_cache;
+
+    if (cache->sh->cold) {
+
+        ngx_shmtx_lock(&cache->shpool->mutex);
+
+        if (!c->node->exists) {
+            c->node->uses = 1;
+            c->node->body_start = h->body_start;
+            c->node->exists = 1;
+            c->node->uniq = c->uniq;
+            c->node->fs_size = c->fs_size;
+
+            cache->sh->size += c->fs_size;
+        }
+
+        ngx_shmtx_unlock(&cache->shpool->mutex);
+    }
+
     if (h->vary_len) {
         ngx_http_file_cache_vary(r, h->vary, h->vary_len, c->variant);
 
         if (ngx_memcmp(c->variant, h->variant, NGX_HTTP_CACHE_KEY_LEN) != 0) {
             ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                            "http file cache vary mismatch");
+
+            if (!c->secondary && h->valid_sec < ngx_time()) {
+                c->expired_main_uniq = c->uniq;
+            }
+
             return ngx_http_file_cache_reopen(r, c);
         }
     }
@@ -633,25 +663,6 @@ ngx_http_file_cache_read(ngx_http_request_t *r, ngx_http_cache_t *c)
     c->etag.data = h->etag;
 
     r->cached = 1;
-
-    cache = c->file_cache;
-
-    if (cache->sh->cold) {
-
-        ngx_shmtx_lock(&cache->shpool->mutex);
-
-        if (!c->node->exists) {
-            c->node->uses = 1;
-            c->node->body_start = c->body_start;
-            c->node->exists = 1;
-            c->node->uniq = c->uniq;
-            c->node->fs_size = c->fs_size;
-
-            cache->sh->size += c->fs_size;
-        }
-
-        ngx_shmtx_unlock(&cache->shpool->mutex);
-    }
 
     now = ngx_time();
 
@@ -1422,6 +1433,62 @@ ngx_http_file_cache_update_variant(ngx_http_request_t *r, ngx_http_cache_t *c)
 }
 
 
+ngx_int_t
+ngx_http_file_cache_update_vary(ngx_http_request_t *r)
+{
+    ngx_http_cache_t            *c;
+    ngx_http_file_cache_t       *cache;
+    ngx_http_file_cache_node_t  *fcn;
+
+    c = r->cache;
+
+    if (c->vary.len) {
+        ngx_http_file_cache_vary(r, c->vary.data, c->vary.len, c->variant);
+
+        if (ngx_memcmp(c->variant, c->key, NGX_HTTP_CACHE_KEY_LEN) == 0) {
+            return NGX_DECLINED;
+        }
+    }
+
+    cache = c->file_cache;
+
+    ngx_shmtx_lock(&cache->shpool->mutex);
+
+    /*
+     * The response belongs under the main key. Reserve that node only
+     * if another request hasn't started updating, replaced the file,
+     * or renewed it in place.
+     * A node discovered by the cache loader may have no uniq yet.
+     */
+    fcn = ngx_http_file_cache_lookup(cache, c->main);
+
+    if (fcn == NULL || !fcn->exists || fcn->deleting || fcn->updating
+        || fcn->valid_sec >= ngx_time()
+        || (fcn->uniq && fcn->uniq != c->expired_main_uniq))
+    {
+        ngx_shmtx_unlock(&cache->shpool->mutex);
+        return NGX_DECLINED;
+    }
+
+    c->node->count--;
+    fcn->count++;
+    fcn->updating = 1;
+    fcn->lock_time = ngx_current_msec + c->lock_age;
+    c->node = fcn;
+    c->lock_time = fcn->lock_time;
+
+    ngx_shmtx_unlock(&cache->shpool->mutex);
+
+    c->updating = 1;
+    c->temp_file = 1;
+    c->secondary = 0;
+    c->file.name.len = 0;
+    ngx_memcpy(c->key, c->main, NGX_HTTP_CACHE_KEY_LEN);
+
+    return ngx_http_file_cache_name(r, cache->path);
+}
+
+
 void
 ngx_http_file_cache_update(ngx_http_request_t *r, ngx_temp_file_t *tf)
 {
@@ -1481,6 +1548,7 @@ ngx_http_file_cache_update(ngx_http_request_t *r, ngx_temp_file_t *tf)
 
     c->node->count--;
     c->node->error = 0;
+    c->node->valid_sec = 0;
     c->node->uniq = uniq;
     c->node->body_start = c->body_start;
 
@@ -1505,6 +1573,7 @@ ngx_http_file_cache_update_header(ngx_http_request_t *r)
     ngx_file_t                     file;
     ngx_file_info_t                fi;
     ngx_http_cache_t              *c;
+    ngx_http_file_cache_t         *cache;
     ngx_http_file_cache_header_t   h;
 
     ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
@@ -1617,8 +1686,19 @@ ngx_http_file_cache_update_header(ngx_http_request_t *r)
         ngx_memcpy(h.variant, c->variant, NGX_HTTP_CACHE_KEY_LEN);
     }
 
-    (void) ngx_write_file(&file, (u_char *) &h,
-                          sizeof(ngx_http_file_cache_header_t), 0);
+    n = ngx_write_file(&file, (u_char *) &h, sizeof(h), 0);
+
+    if (n == (ssize_t) sizeof(h)) {
+        cache = c->file_cache;
+
+        ngx_shmtx_lock(&cache->shpool->mutex);
+
+        if (c->node->uniq == 0 || c->node->uniq == c->uniq) {
+            c->node->valid_sec = c->valid_sec;
+        }
+
+        ngx_shmtx_unlock(&cache->shpool->mutex);
+    }
 
 done:
 
