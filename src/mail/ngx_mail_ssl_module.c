@@ -10,7 +10,7 @@
 #include <ngx_mail.h>
 
 
-#define NGX_DEFAULT_CIPHERS     "HIGH:!aNULL:!MD5"
+#define NGX_DEFAULT_CIPHERS     "HIGH:!aNULL:!MD5:!kRSA"
 #define NGX_DEFAULT_ECDH_CURVE  "auto"
 
 
