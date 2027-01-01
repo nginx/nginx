@@ -1401,7 +1401,7 @@ ngx_utf8_decode(u_char **p, size_t n)
     while (len) {
         i = *(*p)++;
 
-        if (i < 0x80) {
+        if (i < 0x80 || i >= 0xc0) {
             return 0xffffffff;
         }
 
@@ -1410,7 +1410,7 @@ ngx_utf8_decode(u_char **p, size_t n)
         len--;
     }
 
-    if (u > valid) {
+    if (u > valid && u <= 0x10ffff && (u < 0xd800 || u > 0xdfff)) {
         return u;
     }
 
