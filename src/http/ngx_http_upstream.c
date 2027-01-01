@@ -17,6 +17,8 @@ static ngx_int_t ngx_http_upstream_cache_get(ngx_http_request_t *r,
     ngx_http_upstream_t *u, ngx_http_file_cache_t **cache);
 static ngx_int_t ngx_http_upstream_cache_send(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
+static ngx_uint_t ngx_http_upstream_cache_disabled(ngx_http_request_t *r,
+    ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_cache_background_update(
     ngx_http_request_t *r, ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_cache_check_range(ngx_http_request_t *r,
@@ -1162,6 +1164,33 @@ ngx_http_upstream_cache_send(ngx_http_request_t *r, ngx_http_upstream_t *u)
     /* TODO: delete file */
 
     return rc;
+}
+
+
+static ngx_uint_t
+ngx_http_upstream_cache_disabled(ngx_http_request_t *r, ngx_http_upstream_t *u)
+{
+    if (u->headers_in.no_cache || u->headers_in.expired) {
+        return 1;
+    }
+
+    /*
+     * RFC 9111, 3.5.  Storing Responses to Authenticated Requests
+     *
+     * "Expires" and "max-age" alone do not allow a shared cache to store
+     * a response to a request with "Authorization"
+     */
+
+    if (r->headers_in.authorization
+        && !r->cached
+        && r->cache
+        && r->cache->valid_sec != 0
+        && !u->headers_in.shared)
+    {
+        return 1;
+    }
+
+    return 0;
 }
 
 
@@ -3015,7 +3044,7 @@ ngx_http_upstream_intercept_errors(ngx_http_request_t *r,
 
             if (r->cache) {
 
-                if (u->headers_in.no_cache || u->headers_in.expired) {
+                if (ngx_http_upstream_cache_disabled(r, u)) {
                     u->cacheable = 0;
                 }
 
@@ -3113,9 +3142,13 @@ ngx_http_upstream_process_headers(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
     umcf = ngx_http_get_module_main_conf(r, ngx_http_upstream_module);
 
-    if (u->headers_in.no_cache || u->headers_in.expired) {
+#if (NGX_HTTP_CACHE)
+
+    if (ngx_http_upstream_cache_disabled(r, u)) {
         u->cacheable = 0;
     }
+
+#endif
 
     if (u->headers_in.x_accel_redirect
         && !(u->conf->ignore_headers & NGX_HTTP_UPSTREAM_IGN_XA_REDIRECT))
@@ -5148,6 +5181,14 @@ ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
     start = h->value.data;
     last = start + h->value.len;
 
+    if (ngx_strlcasestrn(start, last, (u_char *) "public", 6 - 1) != NULL
+        || ngx_strlcasestrn(start, last, (u_char *) "s-maxage=", 9 - 1) != NULL
+        || ngx_strlcasestrn(start, last, (u_char *) "must-revalidate", 15 - 1)
+           != NULL)
+    {
+        u->headers_in.shared = 1;
+    }
+
     if (r->cache->valid_sec != 0 && u->headers_in.x_accel_expires != NULL) {
         goto extensions;
     }
@@ -5364,6 +5405,7 @@ ngx_http_upstream_process_accel_expires(ngx_http_request_t *r,
             r->cache->valid_sec = ngx_time() + n;
             u->headers_in.no_cache = 0;
             u->headers_in.expired = 0;
+            u->headers_in.shared = 1;
             return NGX_OK;
         }
     }
@@ -5377,6 +5419,7 @@ ngx_http_upstream_process_accel_expires(ngx_http_request_t *r,
         r->cache->valid_sec = n;
         u->headers_in.no_cache = 0;
         u->headers_in.expired = 0;
+        u->headers_in.shared = 1;
     }
     }
 #endif
