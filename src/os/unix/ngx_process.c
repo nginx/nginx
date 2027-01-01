@@ -517,6 +517,9 @@ ngx_process_get_status(void)
             return;
         }
 
+#if (NGX_CONTROL_API)
+        ngx_control_child_exited(pid, status);
+#endif
 
         one = 1;
         process = "unknown process";

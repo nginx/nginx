@@ -11,6 +11,8 @@
 
 #define NGX_CTRL_MAX_FD          64
 #define NGX_CTRL_MAX_REQUEST     1024
+#define NGX_CTRL_MAX_TEST_OUTPUT 65536
+#define NGX_CTRL_TEST_FAILED     254
 
 #define NGX_CTRL_OK              200
 #define NGX_CTRL_BAD_REQUEST     400
@@ -21,24 +23,42 @@
 
 #define NGX_CTRL_GET             1
 #define NGX_CTRL_PATCH           2
+#define NGX_CTRL_POST            3
 
 #define NGX_CTRL_ENV             "NGINX_CTRL"
 
 
+typedef struct ngx_control_request_s ngx_control_request_t;
+typedef ngx_int_t (*ngx_control_pt)(ngx_control_request_t *r);
+
+
 typedef struct {
-    ngx_fd_t      fd;
-    ngx_pool_t   *pool;
-    ngx_uint_t    index;
-    ngx_uint_t    state;
+    ngx_fd_t         errpipe[2];
+    ngx_pid_t        pid;
+    int              status;
+    ngx_uint_t       done;       /* unsigned  done:1; */
+    ngx_pool_t      *pool;
+    ngx_buf_t       *output;
+    ngx_uint_t       truncated;  /* unsigned  truncated:1; */
+} ngx_control_conf_test_t;
 
-    ngx_str_t     path;
-    ngx_uint_t    method;
 
-    ngx_buf_t    *in;
-    ngx_chain_t  *out;
+struct ngx_control_request_s {
+    ngx_fd_t         fd;
+    ngx_pool_t      *pool;
+    ngx_uint_t       index;
+    ngx_uint_t       state;
+    ngx_control_pt   wait_handler;
+    ngx_uint_t       test;
 
-    ngx_uint_t    reloaded;
-} ngx_control_request_t;
+    ngx_str_t        path;
+    ngx_uint_t       method;
+
+    ngx_buf_t       *in;
+    ngx_chain_t     *out;
+
+    ngx_uint_t       reloaded;
+};
 
 
 typedef struct {
@@ -52,6 +72,7 @@ static ngx_int_t ngx_control_inherit(void);
 static void ngx_control_close(ngx_control_request_t *r);
 static void ngx_control_handle_accept(void);
 static ngx_int_t ngx_control_handle_read(ngx_control_request_t *r);
+static ngx_int_t ngx_control_test_reading(ngx_control_request_t *r);
 static ngx_int_t ngx_control_content(ngx_control_request_t *r);
 static char *ngx_control_status_text(ngx_uint_t code);
 static ngx_int_t ngx_control_send_response(ngx_control_request_t *r,
@@ -64,6 +85,13 @@ static ngx_int_t ngx_control_show_processes(ngx_control_request_t *r);
 static ngx_int_t ngx_control_show_version(ngx_control_request_t *r);
 static ngx_int_t ngx_control_reload_config(ngx_control_request_t *r);
 static ngx_int_t ngx_control_print_config(ngx_control_request_t *r);
+static ngx_int_t ngx_control_test_config(ngx_control_request_t *r);
+static void ngx_control_conf_test_clean(void);
+static ngx_uint_t ngx_control_conf_test_waiting(ngx_control_request_t *skip);
+static void ngx_control_conf_test_release(ngx_control_request_t *r);
+static void ngx_control_conf_test_cancel(void);
+static ngx_int_t ngx_control_conf_test_read(void);
+static ngx_data_item_t *ngx_control_conf_test_logs(ngx_pool_t *pool);
 static void ngx_control_log_capture(ngx_log_t *log, ngx_uint_t l,
     u_char *buf, size_t len);
 
@@ -72,13 +100,16 @@ static ngx_int_t ngx_control_send_json(ngx_control_request_t *r, ngx_int_t code,
     ngx_data_item_t *obj);
 
 
-static ngx_control_request_t  ngx_control_requests[NGX_CTRL_MAX_FD];
-static struct pollfd          ngx_control_pollfd[NGX_CTRL_MAX_FD];
-static ngx_uint_t             ngx_control_pollfd_n;
-static char                   ngx_control_unix_path[NGX_UNIX_ADDRSTRLEN];
-static ngx_uint_t             ngx_control_inherited;
-static u_char                *ngx_control_env;
-ngx_uint_t                    ngx_control_api_enabled;
+static ngx_control_conf_test_t ngx_control_conf_test;
+static ngx_control_request_t   ngx_control_requests[NGX_CTRL_MAX_FD];
+static struct pollfd           ngx_control_pollfd[NGX_CTRL_MAX_FD];
+static ngx_uint_t              ngx_control_pollfd_n;
+static char                    ngx_control_unix_path[NGX_UNIX_ADDRSTRLEN];
+static ngx_uint_t              ngx_control_inherited;
+static u_char                 *ngx_control_env;
+ngx_uint_t                     ngx_control_api_enabled;
+
+static ngx_uint_t        ngx_control_conf_test_gen;
 
 
 static ngx_str_t  ngx_control_version = ngx_string(NGINX_VERSION);
@@ -150,6 +181,10 @@ ngx_control_init(u_char *addr)
     int        value;
     ngx_fd_t   fd;
     ngx_url_t  u;
+
+    ngx_memzero(&ngx_control_conf_test, sizeof(ngx_control_conf_test_t));
+    ngx_control_conf_test.errpipe[0] = -1;
+    ngx_control_conf_test.errpipe[1] = -1;
 
     if (addr == NULL) {
         return NGX_OK;
@@ -281,6 +316,8 @@ ngx_control_uninit(void)
                          ngx_delete_file_n " %s failed", ngx_control_unix_path);
         }
     }
+
+    ngx_control_conf_test_clean();
 }
 
 
@@ -324,6 +361,40 @@ ngx_control_reown(void)
 }
 
 
+void
+ngx_control_child_exited(ngx_pid_t pid, int status)
+{
+    if (pid != ngx_control_conf_test.pid) {
+        return;
+    }
+
+    ngx_control_conf_test.status = status;
+    ngx_control_conf_test.done = 1;
+
+    /* let requests waiting for the test see its result */
+    ngx_sigio = 1;
+
+    /* SIGKILL is used to cancel a test nobody waits for */
+
+    if (WTERMSIG(status) && WTERMSIG(status) != SIGKILL) {
+        ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, 0,
+                      "configuration test process %P "
+                      "exited on signal %d",
+                      pid, WTERMSIG(status));
+
+    } else if (WTERMSIG(status)) {
+        ngx_log_error(NGX_LOG_NOTICE, ngx_cycle->log, 0,
+                      "configuration test process %P killed", pid);
+
+    } else {
+        ngx_log_error(NGX_LOG_NOTICE, ngx_cycle->log, 0,
+                      "configuration test process %P "
+                      "exited with code %d",
+                      pid, WEXITSTATUS(status));
+    }
+}
+
+
 ngx_int_t
 ngx_control_handle_events(void)
 {
@@ -331,6 +402,8 @@ ngx_control_handle_events(void)
     ngx_uint_t              i, reloaded;
     struct pollfd          *pfd;
     ngx_control_request_t  *r;
+
+    reloaded = 0;
 
     ngx_log_debug0(NGX_LOG_DEBUG_EVENT, ngx_cycle->log, 0,
                    "control: handle events");
@@ -344,10 +417,8 @@ ngx_control_handle_events(void)
             return NGX_ERROR;
         }
 
-        return NGX_OK;
+        goto resume_waiting_requests;
     }
-
-    reloaded = 0;
 
     for (i = 0; i < ngx_control_pollfd_n; /* void */) {
 
@@ -394,6 +465,30 @@ ngx_control_handle_events(void)
         i++;
     }
 
+resume_waiting_requests:
+    for (i = 1; i < ngx_control_pollfd_n; /* void */) {
+        r = &ngx_control_requests[i];
+
+        r->pool->log = ngx_cycle->log;
+
+        if (r->wait_handler != NULL) {
+            if (r->wait_handler(r) != NGX_AGAIN) {
+                reloaded |= r->reloaded;
+                ngx_control_close(r);
+                continue;
+            }
+
+            if (r->wait_handler == NULL) {
+                /* the response is being sent */
+                ngx_control_pollfd[i].events &= ~POLLIN;
+            }
+
+            reloaded |= r->reloaded;
+        }
+
+        i++;
+    }
+
     return reloaded ? NGX_DONE : NGX_OK;
 }
 
@@ -435,6 +530,10 @@ static void
 ngx_control_close(ngx_control_request_t *r)
 {
     ngx_uint_t  i;
+
+    if (r->wait_handler == ngx_control_test_config) {
+        ngx_control_conf_test_release(r);
+    }
 
     i = r->index;
 
@@ -560,10 +659,15 @@ static ngx_int_t
 ngx_control_handle_read(ngx_control_request_t *r)
 {
     ssize_t     n;
+    ngx_int_t   rc;
     ngx_buf_t  *b;
 
     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, ngx_cycle->log, 0,
                    "control: read fd:%d", r->fd);
+
+    if (r->wait_handler != NULL) {
+        return ngx_control_test_reading(r);
+    }
 
     b = r->in;
 
@@ -605,10 +709,53 @@ ngx_control_handle_read(ngx_control_request_t *r)
 
     case NGX_DONE:
         ngx_control_pollfd[r->index].events &= ~POLLIN;
-        return ngx_control_content(r);
+
+        rc = ngx_control_content(r);
+
+        if (rc == NGX_AGAIN && r->wait_handler != NULL) {
+            /* detect connection close while waiting for the result */
+            ngx_control_pollfd[r->index].events |= POLLIN;
+        }
+
+        return rc;
 
     default:
         ngx_control_pollfd[r->index].events &= ~POLLIN;
+        return NGX_ERROR;
+    }
+}
+
+
+static ngx_int_t
+ngx_control_test_reading(ngx_control_request_t *r)
+{
+    u_char   buf[NGX_CTRL_MAX_REQUEST];
+    ssize_t  n;
+
+    /*
+     * a client closing connection is reported as readable EOF,
+     * data received after the request line are discarded
+     */
+
+    for ( ;; ) {
+        n = recv(r->fd, buf, sizeof(buf), 0);
+
+        if (n > 0) {
+            continue;
+        }
+
+        if (n == 0) {
+            ngx_log_debug1(NGX_LOG_DEBUG_EVENT, ngx_cycle->log, 0,
+                           "control: client closed connection fd:%d", r->fd);
+            return NGX_DONE;
+        }
+
+        if (ngx_socket_errno == NGX_EAGAIN) {
+            return NGX_AGAIN;
+        }
+
+        ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_socket_errno,
+                      "control: recv() failed");
         return NGX_ERROR;
     }
 }
@@ -696,6 +843,17 @@ ngx_control_content(ngx_control_request_t *r)
             }
 
             return ngx_control_show_processes(r);
+        }
+
+        break;
+
+    case 22:
+        if (ngx_strncmp(p, "/1/control/config/test", len) == 0) {
+            if (r->method != NGX_CTRL_POST) {
+                return ngx_control_send_response(r, NGX_CTRL_NOT_ALLOWED, NULL);
+            }
+
+            return ngx_control_test_config(r);
         }
 
         break;
@@ -981,6 +1139,455 @@ ngx_control_json_logs(ngx_array_t *logs)
 
 
 static ngx_int_t
+ngx_control_test_config(ngx_control_request_t *r)
+{
+    int                 on;
+    char              **argv, **env;
+    sigset_t            empty;
+    ngx_uint_t          i, code, n;
+    ngx_listening_t    *ls;
+    ngx_data_item_t    *obj;
+
+    obj = NULL;
+    on = 1;
+
+    if (r->wait_handler == NULL) {
+        r->wait_handler = ngx_control_test_config;
+
+        /* wait for a test started after the request was received */
+        r->test = ngx_control_conf_test_gen + 1;
+    }
+
+    if (r->test != ngx_control_conf_test_gen) {
+
+        if ((ngx_control_conf_test.pid != 0 && !ngx_control_conf_test.done)
+            || (ngx_control_conf_test.done
+                && ngx_control_conf_test_waiting(NULL)))
+        {
+            return NGX_AGAIN;
+        }
+
+        ngx_control_conf_test_clean();
+
+        ngx_control_conf_test.pool = ngx_create_pool(NGX_DEFAULT_POOL_SIZE,
+                                                     ngx_cycle->log);
+        if (ngx_control_conf_test.pool == NULL) {
+            goto failed;
+        }
+
+        ngx_control_conf_test.output =
+                            ngx_create_temp_buf(ngx_control_conf_test.pool,
+                                                NGX_CTRL_MAX_TEST_OUTPUT);
+        if (ngx_control_conf_test.output == NULL) {
+            goto failed;
+        }
+
+        argv = ngx_pcalloc(r->pool, sizeof(char *) * (ngx_argc + 2));
+        if (argv == NULL) {
+            goto failed;
+        }
+
+        for (i = 0; i < (ngx_uint_t) ngx_argc; i++) {
+            argv[i] = ngx_argv[i];
+        }
+
+        argv[i++] = "-t";
+        argv[i] = NULL;
+
+        if (pipe(ngx_control_conf_test.errpipe) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: pipe() failed"
+                              " while spawning configuration test child");
+            goto failed;
+        }
+
+        if (ngx_nonblocking(ngx_control_conf_test.errpipe[0]) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: " ngx_nonblocking_n " failed"
+                              " while spawning configuration test child");
+            goto failed;
+        }
+
+        /* we want SIGIO on write to process output from child process */
+        if (ioctl(ngx_control_conf_test.errpipe[0], FIOASYNC, &on) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: ioctl(FIOASYNC) failed"
+                              " while spawning configuration test child");
+            goto failed;
+        }
+
+        if (fcntl(ngx_control_conf_test.errpipe[0],
+                  F_SETOWN, ngx_pid) == -1)
+        {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: fcntl(F_SETOWN) failed"
+                              " while spawning configuration test child");
+            goto failed;
+        }
+
+        if (fcntl(ngx_control_conf_test.errpipe[0],
+                  F_SETFD, FD_CLOEXEC) == -1)
+        {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: fcntl(F_SETFD) failed"
+                              " while spawning configuration test child");
+            goto failed;
+        }
+
+        if (fcntl(ngx_control_conf_test.errpipe[1],
+                  F_SETFD, FD_CLOEXEC) == -1)
+        {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: fcntl(F_SETFD) failed"
+                              " while spawning configuration test child");
+            goto failed;
+        }
+
+        n = 0;
+        env = ngx_set_environment((ngx_cycle_t *) ngx_cycle, &n);
+        if (env == NULL) {
+            goto failed;
+        }
+
+        ngx_control_conf_test.pid = fork();
+        switch (ngx_control_conf_test.pid) {
+        case -1:
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: fork() failed"
+                              " while spawning configuration test child");
+            ngx_control_conf_test.pid = 0;
+            goto failed;
+
+        case 0:
+            if (close(ngx_control_conf_test.errpipe[0]) == -1) {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                              "control: close() failed"
+                              " while spawning configuration test child");
+                _exit(NGX_CTRL_TEST_FAILED);
+            }
+
+            if (dup2(ngx_control_conf_test.errpipe[1],
+                     STDERR_FILENO) == -1)
+            {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                              "control: dup2() failed"
+                              " while spawning configuration test child");
+                _exit(NGX_CTRL_TEST_FAILED);
+            }
+
+            /* do not keep listening sockets open in the test process */
+
+            ls = ngx_cycle->listening.elts;
+            for (i = 0; i < ngx_cycle->listening.nelts; i++) {
+                if (ls[i].fd == (ngx_socket_t) -1) {
+                    continue;
+                }
+
+                if (ngx_close_socket(ls[i].fd) == -1) {
+                    ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log,
+                                  ngx_socket_errno,
+                                  "control: " ngx_close_socket_n
+                                  " %V failed while spawning configuration "
+                                  "test child", &ls[i].addr_text);
+                }
+            }
+
+            ngx_control_close_sockets();
+
+            if (sigemptyset(&empty) == -1) {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                              "control: sigemptyset() failed"
+                              " while spawning configuration test child");
+                _exit(NGX_CTRL_TEST_FAILED);
+            }
+
+            if (sigprocmask(SIG_SETMASK, &empty, NULL) == -1) {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                              "control: sigprocmask() failed"
+                              " while spawning configuration test child");
+                _exit(NGX_CTRL_TEST_FAILED);
+            }
+
+            if (execve(argv[0], argv, env) == -1) {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                              "control: execve() failed"
+                              " while executing %s", argv[0]);
+                _exit(NGX_CTRL_TEST_FAILED);
+            }
+
+            exit(1);
+
+        default:
+            ngx_free(env);
+
+            ngx_control_conf_test_gen++;
+
+            if (close(ngx_control_conf_test.errpipe[1]) == -1) {
+                ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                              "control: close() failed");
+            }
+
+            ngx_control_conf_test.errpipe[1] = -1;
+
+            /* request will be called again via wait_handler */
+            return NGX_AGAIN;
+        }
+
+failed:
+
+        ngx_control_conf_test_clean();
+
+        /* the test is not started, waiting requests get an error */
+
+        ngx_control_conf_test.done = 1;
+        ngx_control_conf_test_gen++;
+    }
+
+    if (ngx_control_conf_test.errpipe[0] != -1) {
+        if (ngx_control_conf_test_read() == NGX_AGAIN) {
+            return NGX_AGAIN;
+        }
+
+        if (close(ngx_control_conf_test.errpipe[0]) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: close() failed");
+        }
+
+        ngx_control_conf_test.errpipe[0] = -1;
+    }
+
+    if (ngx_control_conf_test.done == 0) {
+        return NGX_AGAIN;
+    }
+
+    if (ngx_control_conf_test.pid == 0
+        || !WIFEXITED(ngx_control_conf_test.status)
+        || WEXITSTATUS(ngx_control_conf_test.status) == NGX_CTRL_TEST_FAILED)
+    {
+        code = NGX_CTRL_INTERNAL_ERROR;
+
+    } else if (WEXITSTATUS(ngx_control_conf_test.status)) {
+        code = NGX_CTRL_UNPROCESSABLE;
+
+    } else {
+        code = NGX_CTRL_OK;
+    }
+
+    if (ngx_control_conf_test.output != NULL) {
+        obj = ngx_control_conf_test_logs(r->pool);
+        if (obj == NULL) {
+            code = NGX_CTRL_INTERNAL_ERROR;
+        }
+    }
+
+    r->wait_handler = NULL;
+
+    if (obj == NULL) {
+        return ngx_control_send_response(r, code, NULL);
+    }
+
+    return ngx_control_send_json(r, code, obj);
+}
+
+
+static void
+ngx_control_conf_test_clean(void)
+{
+    ngx_control_conf_test_cancel();
+
+    if (ngx_control_conf_test.pool != NULL) {
+        ngx_control_conf_test.pool->log = ngx_cycle->log;
+        ngx_destroy_pool(ngx_control_conf_test.pool);
+    }
+
+    if (ngx_control_conf_test.errpipe[0] != -1) {
+        if (close(ngx_control_conf_test.errpipe[0]) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: close() failed");
+        }
+    }
+
+    if (ngx_control_conf_test.errpipe[1] != -1) {
+        if (close(ngx_control_conf_test.errpipe[1]) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: close() failed");
+        }
+    }
+
+    ngx_memzero(&ngx_control_conf_test, sizeof(ngx_control_conf_test_t));
+
+    ngx_control_conf_test.errpipe[0] = -1;
+    ngx_control_conf_test.errpipe[1] = -1;
+}
+
+
+static ngx_uint_t
+ngx_control_conf_test_waiting(ngx_control_request_t *skip)
+{
+    ngx_uint_t              i;
+    ngx_control_request_t  *r;
+
+    for (i = 1; i < ngx_control_pollfd_n; i++) {
+        r = &ngx_control_requests[i];
+
+        if (r != skip
+            && r->wait_handler == ngx_control_test_config
+            && r->test == ngx_control_conf_test_gen)
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+
+static void
+ngx_control_conf_test_release(ngx_control_request_t *r)
+{
+    if (r->test != ngx_control_conf_test_gen
+        || ngx_control_conf_test_waiting(r))
+    {
+        return;
+    }
+
+    /* nobody waits for the test anymore */
+
+    ngx_control_conf_test_cancel();
+
+    if (ngx_control_conf_test.errpipe[0] == -1) {
+        return;
+    }
+
+    if (close(ngx_control_conf_test.errpipe[0]) == -1) {
+        ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, ngx_errno,
+                      "control: close() failed");
+    }
+
+    ngx_control_conf_test.errpipe[0] = -1;
+}
+
+
+static void
+ngx_control_conf_test_cancel(void)
+{
+    if (ngx_control_conf_test.pid > 0 && !ngx_control_conf_test.done) {
+        if (kill(ngx_control_conf_test.pid, SIGKILL) == -1) {
+            ngx_log_error(NGX_LOG_ALERT, ngx_cycle->log, ngx_errno,
+                          "control: kill(%P, %d) failed",
+                          ngx_control_conf_test.pid, SIGKILL);
+        }
+    }
+}
+
+
+static ngx_int_t
+ngx_control_conf_test_read(void)
+{
+    u_char     *p, buf[NGX_MAX_ERROR_STR];
+    size_t      size;
+    ssize_t     n;
+    ngx_err_t   err;
+    ngx_buf_t  *b;
+
+    b = ngx_control_conf_test.output;
+
+    for ( ;; ) {
+
+        if (b->last < b->end) {
+            p = b->last;
+            size = b->end - b->last;
+
+        } else {
+            /* the output is drained to let the test process finish */
+            p = buf;
+            size = sizeof(buf);
+        }
+
+        n = read(ngx_control_conf_test.errpipe[0], p, size);
+
+        if (n > 0) {
+            if (p == b->last) {
+                b->last += n;
+
+            } else {
+                ngx_control_conf_test.truncated = 1;
+            }
+
+            continue;
+        }
+
+        if (n == 0) {
+            return NGX_OK;
+        }
+
+        err = ngx_errno;
+
+        if (err == NGX_EAGAIN) {
+            return NGX_AGAIN;
+        }
+
+        if (err == NGX_EINTR) {
+            continue;
+        }
+
+        ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, err,
+                      "control: read() failed");
+        return NGX_ERROR;
+    }
+}
+
+
+static ngx_data_item_t *
+ngx_control_conf_test_logs(ngx_pool_t *pool)
+{
+    u_char       *p, *last, *nl;
+    ngx_str_t    *line;
+    ngx_buf_t    *b;
+    ngx_array_t   lines;
+
+    static ngx_str_t  truncated = ngx_string("output truncated");
+
+    if (ngx_array_init(&lines, pool, 8, sizeof(ngx_str_t)) != NGX_OK) {
+        return NULL;
+    }
+
+    b = ngx_control_conf_test.output;
+
+    p = b->pos;
+    last = b->last;
+
+    while (p < last) {
+        nl = ngx_strlchr(p, last, LF);
+        if (nl == NULL) {
+            nl = last;
+        }
+
+        line = ngx_array_push(&lines);
+        if (line == NULL) {
+            return NULL;
+        }
+
+        line->data = p;
+        line->len = nl - p;
+
+        p = nl + 1;
+    }
+
+    if (ngx_control_conf_test.truncated) {
+        line = ngx_array_push(&lines);
+        if (line == NULL) {
+            return NULL;
+        }
+
+        *line = truncated;
+    }
+
+    return ngx_control_json_logs(&lines);
+}
+
+
+static ngx_int_t
 ngx_control_reload_config(ngx_control_request_t *r)
 {
     ngx_int_t         status;
@@ -1125,6 +1732,13 @@ ngx_control_parse_request_line(ngx_control_request_t *r)
                 case 3:
                     if (ngx_strncmp(b->start, "GET", 3) == 0) {
                         r->method = NGX_CTRL_GET;
+                        break;
+                    }
+                    break;
+
+                case 4:
+                    if (ngx_strncmp(b->start, "POST", 4) == 0) {
+                        r->method = NGX_CTRL_POST;
                         break;
                     }
                     break;
