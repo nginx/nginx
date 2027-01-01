@@ -1317,6 +1317,22 @@ ngx_decode_base64_internal(ngx_str_t *dst, ngx_str_t *src, const u_char *basis)
         }
     }
 
+    if (len < src->len) {
+        size_t  pad;
+
+        /* Padding must end the input: reject any trailing bytes
+         * after the first '=' instead of silently ignoring them. */
+        for (pad = len; pad < src->len; pad++) {
+            if (src->data[pad] != '=') {
+                return NGX_ERROR;
+            }
+        }
+
+        if (src->len - len > 2) {
+            return NGX_ERROR;
+        }
+    }
+
     if (len % 4 == 1) {
         return NGX_ERROR;
     }
