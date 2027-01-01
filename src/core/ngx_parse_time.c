@@ -81,34 +81,76 @@ ngx_parse_http_time(u_char *value, size_t len)
     switch (*p) {
 
     case 'J':
-        month = *(p + 1) == 'a' ? 0 : *(p + 2) == 'n' ? 5 : 6;
+        if (*(p + 1) == 'a' && *(p + 2) == 'n') {
+            month = 0;
+
+        } else if (*(p + 1) == 'u' && *(p + 2) == 'n') {
+            month = 5;
+
+        } else if (*(p + 1) == 'u' && *(p + 2) == 'l') {
+            month = 6;
+
+        } else {
+            return NGX_ERROR;
+        }
         break;
 
     case 'F':
+        if (*(p + 1) != 'e' || *(p + 2) != 'b') {
+            return NGX_ERROR;
+        }
         month = 1;
         break;
 
     case 'M':
-        month = *(p + 2) == 'r' ? 2 : 4;
+        if (*(p + 1) == 'a' && *(p + 2) == 'r') {
+            month = 2;
+
+        } else if (*(p + 1) == 'a' && *(p + 2) == 'y') {
+            month = 4;
+
+        } else {
+            return NGX_ERROR;
+        }
         break;
 
     case 'A':
-        month = *(p + 1) == 'p' ? 3 : 7;
+        if (*(p + 1) == 'p' && *(p + 2) == 'r') {
+            month = 3;
+
+        } else if (*(p + 1) == 'u' && *(p + 2) == 'g') {
+            month = 7;
+
+        } else {
+            return NGX_ERROR;
+        }
         break;
 
     case 'S':
+        if (*(p + 1) != 'e' || *(p + 2) != 'p') {
+            return NGX_ERROR;
+        }
         month = 8;
         break;
 
     case 'O':
+        if (*(p + 1) != 'c' || *(p + 2) != 't') {
+            return NGX_ERROR;
+        }
         month = 9;
         break;
 
     case 'N':
+        if (*(p + 1) != 'o' || *(p + 2) != 'v') {
+            return NGX_ERROR;
+        }
         month = 10;
         break;
 
     case 'D':
+        if (*(p + 1) != 'e' || *(p + 2) != 'c') {
+            return NGX_ERROR;
+        }
         month = 11;
         break;
 
@@ -218,6 +260,15 @@ ngx_parse_http_time(u_char *value, size_t len)
 
         year = (*p - '0') * 1000 + (*(p + 1) - '0') * 100
                + (*(p + 2) - '0') * 10 + (*(p + 3) - '0');
+
+    } else {
+        p += 2;
+
+        if (p != end
+            && !(end - p == 4 && ngx_strncmp(p, " GMT", 4) == 0))
+        {
+            return NGX_ERROR;
+        }
     }
 
     if (hour > 23 || min > 59 || sec > 59) {
@@ -229,7 +280,7 @@ ngx_parse_http_time(u_char *value, size_t len)
             return NGX_ERROR;
         }
 
-    } else if (day > mday[month]) {
+    } else if (day < 1 || day > mday[month]) {
         return NGX_ERROR;
     }
 
