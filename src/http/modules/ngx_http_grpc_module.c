@@ -1391,28 +1391,27 @@ ngx_http_grpc_body_output_filter(void *data, ngx_chain_t *in)
 
         ctx->header_sent = 1;
 
+        b = ctx->in->buf;
+        p = b->start + sizeof(ngx_http_grpc_connection_start) - 1;
+
         if (ctx->id != 1) {
-            /*
-             * keepalive connection: skip connection preface,
-             * update stream identifiers
-             */
+            /* keepalive connection: skip connection preface */
+            b->pos = p;
 
-            b = ctx->in->buf;
-            b->pos += sizeof(ngx_http_grpc_connection_start) - 1;
+        } else {
+            b->pos = b->start;
+        }
 
-            p = b->pos;
+        while (p < b->last) {
+            f = (ngx_http_grpc_frame_t *) p;
+            p += sizeof(ngx_http_grpc_frame_t);
 
-            while (p < b->last) {
-                f = (ngx_http_grpc_frame_t *) p;
-                p += sizeof(ngx_http_grpc_frame_t);
+            f->stream_id_0 = (u_char) ((ctx->id >> 24) & 0xff);
+            f->stream_id_1 = (u_char) ((ctx->id >> 16) & 0xff);
+            f->stream_id_2 = (u_char) ((ctx->id >> 8) & 0xff);
+            f->stream_id_3 = (u_char) (ctx->id & 0xff);
 
-                f->stream_id_0 = (u_char) ((ctx->id >> 24) & 0xff);
-                f->stream_id_1 = (u_char) ((ctx->id >> 16) & 0xff);
-                f->stream_id_2 = (u_char) ((ctx->id >> 8) & 0xff);
-                f->stream_id_3 = (u_char) (ctx->id & 0xff);
-
-                p += (f->length_0 << 16) + (f->length_1 << 8) + f->length_2;
-            }
+            p += (f->length_0 << 16) + (f->length_1 << 8) + f->length_2;
         }
 
         if (ctx->in->buf->last_buf) {
