@@ -646,6 +646,7 @@ static ngx_str_t ngx_http_uwsgi_hide_headers[] = {
 static ngx_keyval_t  ngx_http_uwsgi_headers[] = {
     { ngx_string("HTTP_HOST"),
       ngx_string("$host$is_request_port$request_port") },
+    { ngx_string("HTTP_PROXY"), ngx_string("") },
     { ngx_null_string, ngx_null_string }
 };
 
@@ -655,6 +656,7 @@ static ngx_keyval_t  ngx_http_uwsgi_headers[] = {
 static ngx_keyval_t  ngx_http_uwsgi_cache_headers[] = {
     { ngx_string("HTTP_HOST"),
       ngx_string("$host$is_request_port$request_port") },
+    { ngx_string("HTTP_PROXY"), ngx_string("") },
     { ngx_string("HTTP_IF_MODIFIED_SINCE"),
       ngx_string("$upstream_cache_last_modified") },
     { ngx_string("HTTP_IF_UNMODIFIED_SINCE"), ngx_string("") },
