@@ -22,6 +22,13 @@ typedef struct {
 } ngx_openssl_conf_t;
 
 
+typedef struct {
+    ngx_array_t            keys;
+    ngx_shm_zone_t        *shm_zone;
+    ngx_ssl_ticket_key_t  *shared;
+} ngx_ssl_ticket_keys_t;
+
+
 static ngx_inline ngx_int_t ngx_ssl_cert_already_in_hash(void);
 #if (NGX_ZLIB && defined TLSEXT_cert_compression_zlib)
 static int ngx_ssl_cert_compression_callback(ngx_ssl_conn_t *ssl_conn,
@@ -78,6 +85,12 @@ static int ngx_ssl_ticket_key_callback(ngx_ssl_conn_t *ssl_conn,
     unsigned char *name, unsigned char *iv, EVP_CIPHER_CTX *ectx,
     HMAC_CTX *hctx, int enc);
 static ngx_int_t ngx_ssl_rotate_ticket_keys(SSL_CTX *ssl_ctx, ngx_log_t *log);
+#if !(NGX_WIN32)
+static ngx_shm_zone_t *ngx_ssl_ticket_keys_zone(ngx_conf_t *cf,
+    ngx_ssl_ticket_keys_t *keys);
+static ngx_int_t ngx_ssl_ticket_keys_init_zone(ngx_shm_zone_t *shm_zone,
+    void *data);
+#endif
 static void ngx_ssl_ticket_keys_cleanup(void *data);
 #endif
 
@@ -4909,26 +4922,47 @@ ngx_ssl_session_rbtree_insert_value(ngx_rbtree_node_t *temp,
 ngx_int_t
 ngx_ssl_session_ticket_keys(ngx_conf_t *cf, ngx_ssl_t *ssl, ngx_array_t *paths)
 {
-    u_char                 buf[80];
-    size_t                 size;
-    ssize_t                n;
-    ngx_str_t             *path;
-    ngx_file_t             file;
-    ngx_uint_t             i;
-    ngx_array_t           *keys;
-    ngx_file_info_t        fi;
-    ngx_pool_cleanup_t    *cln;
-    ngx_ssl_ticket_key_t  *key;
+    u_char                  buf[80];
+    size_t                  size;
+    ssize_t                 n;
+    ngx_str_t              *path;
+    ngx_file_t              file;
+    ngx_uint_t              i;
+    ngx_file_info_t         fi;
+    ngx_pool_cleanup_t     *cln;
+    ngx_ssl_ticket_key_t   *key;
+    ngx_ssl_ticket_keys_t  *keys;
 
-    if (paths == NULL
-        && SSL_CTX_get_ex_data(ssl->ctx, ngx_ssl_session_cache_index) == NULL)
-    {
-        return NGX_OK;
+    keys = ngx_pcalloc(cf->pool, sizeof(ngx_ssl_ticket_keys_t));
+    if (keys == NULL) {
+        return NGX_ERROR;
     }
 
-    keys = ngx_array_create(cf->pool, paths ? paths->nelts : 3,
-                            sizeof(ngx_ssl_ticket_key_t));
-    if (keys == NULL) {
+    if (paths == NULL) {
+        keys->shm_zone = SSL_CTX_get_ex_data(ssl->ctx,
+                                             ngx_ssl_session_cache_index);
+
+        if (keys->shm_zone == NULL) {
+
+#if (NGX_WIN32)
+            return NGX_OK;
+#else
+            if (SSL_CTX_get_options(ssl->ctx) & SSL_OP_NO_TICKET) {
+                return NGX_OK;
+            }
+
+            keys->shm_zone = ngx_ssl_ticket_keys_zone(cf, keys);
+            if (keys->shm_zone == NULL) {
+                return NGX_ERROR;
+            }
+#endif
+        }
+    }
+
+    if (ngx_array_init(&keys->keys, cf->pool, paths ? paths->nelts : 3,
+                       sizeof(ngx_ssl_ticket_key_t))
+        != NGX_OK)
+    {
         return NGX_ERROR;
     }
 
@@ -4961,7 +4995,7 @@ ngx_ssl_session_ticket_keys(ngx_conf_t *cf, ngx_ssl_t *ssl, ngx_array_t *paths)
 
         /* placeholder for keys in shared memory */
 
-        key = ngx_array_push_n(keys, 3);
+        key = ngx_array_push_n(&keys->keys, 3);
         key[0].shared = 1;
         key[0].expire = 0;
         key[1].shared = 1;
@@ -5021,7 +5055,7 @@ ngx_ssl_session_ticket_keys(ngx_conf_t *cf, ngx_ssl_t *ssl, ngx_array_t *paths)
             goto failed;
         }
 
-        key = ngx_array_push(keys);
+        key = ngx_array_push(&keys->keys);
         if (key == NULL) {
             goto failed;
         }
@@ -5070,14 +5104,14 @@ ngx_ssl_ticket_key_callback(ngx_ssl_conn_t *ssl_conn,
     unsigned char *name, unsigned char *iv, EVP_CIPHER_CTX *ectx,
     HMAC_CTX *hctx, int enc)
 {
-    size_t                 size;
-    SSL_CTX               *ssl_ctx;
-    ngx_uint_t             i;
-    ngx_array_t           *keys;
-    ngx_connection_t      *c;
-    ngx_ssl_ticket_key_t  *key;
-    const EVP_MD          *digest;
-    const EVP_CIPHER      *cipher;
+    size_t                  size;
+    SSL_CTX                *ssl_ctx;
+    ngx_uint_t              i;
+    ngx_connection_t       *c;
+    ngx_ssl_ticket_key_t   *key;
+    ngx_ssl_ticket_keys_t  *keys;
+    const EVP_MD           *digest;
+    const EVP_CIPHER       *cipher;
 
     c = ngx_ssl_get_connection(ssl_conn);
     ssl_ctx = c->ssl->session_ctx;
@@ -5097,7 +5131,7 @@ ngx_ssl_ticket_key_callback(ngx_ssl_conn_t *ssl_conn,
         return -1;
     }
 
-    key = keys->elts;
+    key = keys->keys.elts;
 
     if (enc == 1) {
         /* encrypt session ticket */
@@ -5139,7 +5173,7 @@ ngx_ssl_ticket_key_callback(ngx_ssl_conn_t *ssl_conn,
     } else {
         /* decrypt session ticket */
 
-        for (i = 0; i < keys->nelts; i++) {
+        for (i = 0; i < keys->keys.nelts; i++) {
             if (ngx_memcmp(name, key[i].name, 16) == 0) {
                 goto found;
             }
@@ -5200,10 +5234,9 @@ static ngx_int_t
 ngx_ssl_rotate_ticket_keys(SSL_CTX *ssl_ctx, ngx_log_t *log)
 {
     time_t                    now, expire;
-    ngx_array_t              *keys;
-    ngx_shm_zone_t           *shm_zone;
     ngx_slab_pool_t          *shpool;
     ngx_ssl_ticket_key_t     *key;
+    ngx_ssl_ticket_keys_t    *keys;
     ngx_ssl_session_cache_t  *cache;
     u_char                    buf[80];
 
@@ -5212,7 +5245,7 @@ ngx_ssl_rotate_ticket_keys(SSL_CTX *ssl_ctx, ngx_log_t *log)
         return NGX_OK;
     }
 
-    key = keys->elts;
+    key = keys->keys.elts;
 
     if (!key[0].shared) {
         return NGX_OK;
@@ -5233,14 +5266,17 @@ ngx_ssl_rotate_ticket_keys(SSL_CTX *ssl_ctx, ngx_log_t *log)
         return NGX_OK;
     }
 
-    shm_zone = SSL_CTX_get_ex_data(ssl_ctx, ngx_ssl_session_cache_index);
+    if (keys->shared) {
+        key = keys->shared;
 
-    cache = shm_zone->data;
-    shpool = (ngx_slab_pool_t *) shm_zone->shm.addr;
+    } else {
+        cache = keys->shm_zone->data;
+        key = cache->ticket_keys;
+    }
+
+    shpool = (ngx_slab_pool_t *) keys->shm_zone->shm.addr;
 
     ngx_shmtx_lock(&shpool->mutex);
-
-    key = cache->ticket_keys;
 
     if (key[0].expire == 0) {
 
@@ -5316,8 +5352,8 @@ ngx_ssl_rotate_ticket_keys(SSL_CTX *ssl_ctx, ngx_log_t *log)
 
     /* sync keys to the worker process memory */
 
-    ngx_memcpy(keys->elts, cache->ticket_keys,
-               keys->nelts * sizeof(ngx_ssl_ticket_key_t));
+    ngx_memcpy(keys->keys.elts, key,
+               keys->keys.nelts * sizeof(ngx_ssl_ticket_key_t));
 
     ngx_shmtx_unlock(&shpool->mutex);
 
@@ -5328,11 +5364,92 @@ ngx_ssl_rotate_ticket_keys(SSL_CTX *ssl_ctx, ngx_log_t *log)
 static void
 ngx_ssl_ticket_keys_cleanup(void *data)
 {
-    ngx_array_t  *keys = data;
+    ngx_ssl_ticket_keys_t  *keys = data;
 
-    ngx_explicit_memzero(keys->elts,
-                         keys->nelts * sizeof(ngx_ssl_ticket_key_t));
+    ngx_explicit_memzero(keys->keys.elts,
+                         keys->keys.nelts * sizeof(ngx_ssl_ticket_key_t));
 }
+
+
+#if !(NGX_WIN32)
+
+/*
+ * Without a shared session cache, session ticket keys are kept in an internal
+ * shared memory zone.  Each SSL context has its own keys, so a ticket is only
+ * accepted by the context it was created with, as with the keys generated by
+ * OpenSSL.
+ */
+
+static ngx_shm_zone_t *
+ngx_ssl_ticket_keys_zone(ngx_conf_t *cf, ngx_ssl_ticket_keys_t *keys)
+{
+    ngx_array_t             *contexts;
+    ngx_shm_zone_t          *shm_zone;
+    ngx_ssl_ticket_keys_t  **ctx;
+
+    static ngx_str_t  name = ngx_string("ngx_ssl_ticket_keys");
+
+    shm_zone = ngx_shared_memory_add(cf, &name, 0, &ngx_openssl_module);
+    if (shm_zone == NULL) {
+        return NULL;
+    }
+
+    if (shm_zone->data == NULL) {
+        shm_zone->data = ngx_array_create(cf->pool, 4,
+                                          sizeof(ngx_ssl_ticket_keys_t *));
+        if (shm_zone->data == NULL) {
+            return NULL;
+        }
+
+        shm_zone->shm.size = 8 * ngx_pagesize;
+        shm_zone->init = ngx_ssl_ticket_keys_init_zone;
+        shm_zone->noreuse = 1;
+    }
+
+    contexts = shm_zone->data;
+
+    ctx = ngx_array_push(contexts);
+    if (ctx == NULL) {
+        return NULL;
+    }
+
+    *ctx = keys;
+
+    shm_zone->shm.size += 3 * sizeof(ngx_ssl_ticket_key_t)
+                          + sizeof(ngx_slab_page_t);
+
+    return shm_zone;
+}
+
+
+static ngx_int_t
+ngx_ssl_ticket_keys_init_zone(ngx_shm_zone_t *shm_zone, void *data)
+{
+    ngx_uint_t               i;
+    ngx_array_t             *contexts;
+    ngx_slab_pool_t         *shpool;
+    ngx_ssl_ticket_key_t    *key;
+    ngx_ssl_ticket_keys_t  **ctx;
+
+    contexts = shm_zone->data;
+    ctx = contexts->elts;
+
+    shpool = (ngx_slab_pool_t *) shm_zone->shm.addr;
+
+    key = ngx_slab_calloc(shpool,
+                          contexts->nelts * 3 * sizeof(ngx_ssl_ticket_key_t));
+    if (key == NULL) {
+        return NGX_ERROR;
+    }
+
+    for (i = 0; i < contexts->nelts; i++) {
+        ctx[i]->shared = &key[i * 3];
+    }
+
+    return NGX_OK;
+}
+
+#endif
 
 #else
 
